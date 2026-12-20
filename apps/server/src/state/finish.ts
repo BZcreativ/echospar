@@ -2,6 +2,8 @@ import {
   CallStateEnum,
   averageDimensionScores,
   computeVerdict,
+  toPublicSessionDoc,
+  type CaseStrengthPoint,
   type CallerSessionSummary,
   type DimensionScores,
   type SessionState,
@@ -18,6 +20,7 @@ export interface FinishDependencies {
   sessionDocWriter: SessionDocWriter;
   sendSms?: (to: string, body: string) => Promise<void>;
   onCleanup?: (sessionId: string) => void;
+  getExtras?: (sessionId: string) => { caseStrength: CaseStrengthPoint[]; transcriptTail: string };
 }
 
 export interface FinishResult {
@@ -84,7 +87,7 @@ export async function finishSession(
   let smsStatus: FinishResult['smsStatus'] = 'none';
   if (state.smsConsent.granted && state.smsConsent.number && deps.sendSms) {
     try {
-      const body = formatSmsDebrief(summary);
+      const body = formatSmsDebrief(summary, state.language);
       await deps.sendSms(state.smsConsent.number, body);
       smsStatus = 'sent';
     } catch (err) {
@@ -95,11 +98,15 @@ export async function finishSession(
     smsStatus = 'skipped';
   }
 
-  await deps.sessionDocWriter.patch(state.sessionId, {
-    ...state,
-    verdict,
-    smsStatus,
-  });
+  const extras = deps.getExtras?.(state.sessionId) ?? { caseStrength: [], transcriptTail: '' };
+  await deps.sessionDocWriter.patch(
+    state.sessionId,
+    toPublicSessionDoc(state, {
+      ...extras,
+      verdict,
+      smsStatus,
+    }),
+  );
 
   deps.onCleanup?.(state.sessionId);
 

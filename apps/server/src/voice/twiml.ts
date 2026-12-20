@@ -1,4 +1,10 @@
-import { DIFFICULTY_CONFIG, PERSONA_SPECS, type Difficulty, type PersonaId } from '@echospar/shared';
+import {
+  DIFFICULTY_CONFIG,
+  PERSONA_SPECS,
+  type CallLanguage,
+  type Difficulty,
+  type PersonaId,
+} from '@echospar/shared';
 import type { ServerConfig } from '../config';
 
 /**
@@ -22,20 +28,55 @@ export interface RelayTwimlOptions {
   intelligenceService?: string;
 }
 
+/**
+ * Detects initial call language from the dialed Twilio number:
+ * French (`+33` / `0033`) -> `'fr'`, UK (`+44`) & default -> `'en'`.
+ */
+export function detectInitialLanguage(to: string | undefined): CallLanguage {
+  if (!to) return 'en';
+  const compact = to.trim().replace(/[^\d+]/g, '');
+  if (compact.startsWith('+33') || compact.startsWith('0033')) {
+    return 'fr';
+  }
+  return 'en';
+}
+
+export function resolveVoiceForLanguage(
+  config: ServerConfig,
+  persona: PersonaId,
+  language: CallLanguage,
+): { voice: string; locale: string } {
+  const spec = PERSONA_SPECS[persona];
+  if (language === 'fr') {
+    return {
+      voice: config.personaFrVoices[persona],
+      locale: spec.frLocale,
+    };
+  }
+  return {
+    voice: config.personaVoices[persona],
+    locale: spec.ttsLocale,
+  };
+}
+
 export function buildConversationRelayOptions(
   config: ServerConfig,
   persona: PersonaId,
   difficulty: Difficulty,
   welcomeGreeting?: string,
+  language: CallLanguage = 'en',
 ): RelayTwimlOptions {
   const diff = DIFFICULTY_CONFIG[difficulty];
   const spec = PERSONA_SPECS[persona];
+  const voiceChoice = resolveVoiceForLanguage(config, persona, language);
+  const defaultOpener = language === 'fr' ? spec.frOpenerTemplate : spec.openerTemplate;
+
   const opts: RelayTwimlOptions = {
-    welcomeGreeting: welcomeGreeting ?? spec.openerTemplate,
+    welcomeGreeting: welcomeGreeting ?? defaultOpener,
     welcomeGreetingInterruptible: 'speech',
     ttsProvider: config.ttsProvider,
-    voice: config.personaVoices[persona],
-    language: spec.ttsLocale,
+    voice: voiceChoice.voice,
+    language: voiceChoice.locale,
     speechTimeout: diff.speechTimeout,
     eotThreshold: diff.eotThreshold,
     partialPrompts: diff.partialPrompts,

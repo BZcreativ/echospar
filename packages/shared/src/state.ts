@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { TurnEvalSchema } from './evaluation';
 import { CallerKeySchema } from './identity';
-import { DifficultySchema, PersonaIdSchema } from './personas';
+import { CallLanguageSchema, DifficultySchema, PersonaIdSchema } from './personas';
 
 export const CallStateSchema = z.enum([
   'CONNECTED',
@@ -43,6 +43,8 @@ export const SessionStateSchema = z.object({
   state: CallStateSchema,
   persona: PersonaIdSchema,
   difficulty: DifficultySchema,
+  language: CallLanguageSchema,
+  pairingCode: z.string().length(4),
   topic: z.string().max(300).optional(),
   turnIndex: z.number().int().min(0),
   startedAt: z.string(),
@@ -60,11 +62,24 @@ export const SessionStateSchema = z.object({
 });
 export type SessionState = z.infer<typeof SessionStateSchema>;
 
+export function generatePairingCode(seed?: string): string {
+  if (seed) {
+    let acc = 0;
+    for (let i = 0; i < seed.length; i++) {
+      acc = (acc * 31 + seed.charCodeAt(i)) % 10000;
+    }
+    return String(acc).padStart(4, '0');
+  }
+  return String(Math.floor(1000 + Math.random() * 9000));
+}
+
 export function createInitialSessionState(params: {
   sessionId: string;
   callSid: string;
   callerKey: SessionState['callerKey'];
   difficulty?: SessionState['difficulty'];
+  language?: SessionState['language'];
+  pairingCode?: string;
   priorWeakness?: string;
 }): SessionState {
   return {
@@ -74,6 +89,8 @@ export function createInitialSessionState(params: {
     state: CallStateEnum.CONNECTED,
     persona: 'switchboard',
     difficulty: params.difficulty ?? 'pressure',
+    language: params.language ?? 'en',
+    pairingCode: params.pairingCode ?? generatePairingCode(params.sessionId),
     turnIndex: 0,
     startedAt: new Date().toISOString(),
     voiceSwapAcked: false,

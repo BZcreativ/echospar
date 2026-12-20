@@ -32,6 +32,7 @@ export interface ServerConfig {
   maxCallsPerCallerHour: number;
   ttsProvider: 'Google' | 'Amazon';
   personaVoices: Record<PersonaId, string>;
+  personaFrVoices: Record<PersonaId, string>;
   llmProvider: LlmProviderName;
   openaiApiKey: string;
   geminiApiKey: string;
@@ -90,6 +91,12 @@ export function loadServerConfig(): ServerConfig {
       curie: process.env.VOICE_CURIE || PERSONA_SPECS.curie.defaultVoice,
       socrates: process.env.VOICE_SOCRATES || PERSONA_SPECS.socrates.defaultVoice,
       investor: process.env.VOICE_INVESTOR || PERSONA_SPECS.investor.defaultVoice,
+    },
+    personaFrVoices: {
+      switchboard: process.env.VOICE_FR_SWITCHBOARD || PERSONA_SPECS.switchboard.frVoice,
+      curie: process.env.VOICE_FR_CURIE || PERSONA_SPECS.curie.frVoice,
+      socrates: process.env.VOICE_FR_SOCRATES || PERSONA_SPECS.socrates.frVoice,
+      investor: process.env.VOICE_FR_INVESTOR || PERSONA_SPECS.investor.frVoice,
     },
     llmProvider,
     openaiApiKey: process.env.OPENAI_API_KEY ?? '',

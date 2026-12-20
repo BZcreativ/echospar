@@ -30,7 +30,7 @@ flowchart LR
   Server -.->|"Async (cap=1, ne bloque jamais la voix)"| Eval["Shadow Evaluator"]
   Server <-->|"memoryMode: once (Voix) / always (SMS)"| Mem["Twilio Conversation Memory"]
   Eval -->|"Case Strength (EMA)"| Sync["Twilio Sync (Doc + Map)"]
-  Sync <-->|"Jeton 15 min (docKey opaque)"| Web["apps/web (Dashboard Next.js)"]
+  Sync <-->|"Jeton 15 min (Zero-PII)"| Web["apps/web (Dashboard Next.js + /live)"]
   Server -->|"Débrief opt-in"| SMS["Twilio Messaging (SMSChannel)"]
 ```
 
@@ -105,6 +105,10 @@ Protections actives : durée max 5 min (recommandé 3 min pendant le jugement), 
 * Les jetons navigateur Twilio Sync ont un TTL de 15 min, générés uniquement par `apps/server` avec des clés `session:{id}` opaques (`SyncGrant` couvre le Service Sync entier, pas une clé unique).
 * Validation `X-Twilio-Signature` active sur `/status-callback` et `/twiml/voice-sdk` (+ jeton HMAC sur la connexion WS ConversationRelay).
 * Les débriefs SMS requièrent un opt-in verbal explicite dans l'état `VERDICT_WRAPUP`.
+
+* **Bilingue EN / FR (`+44` → EN, `+33` → FR) :** bascule de langue à chaud via `language` + `config` ConversationRelay (`fr-FR-Journey-F` / `fr-FR-Journey-D`). Le débrief SMS suit la langue de l'appel ; le Shadow Evaluator et le dashboard restent unifiés en anglais pour les juges.
+* **Stratégie 3 comptes (3 × 25 $) :** Twilio interdit le cumul de codes promo dans un seul Billing Group — **Compte A** (spikes E1), **Compte B** (Memory/Orchestrator E2), **Compte C** (Prod/Démo propre, Auto-Recharge OFF, ~25–30 $ de solde backup pour le jugement **4–16 fév**, cap 3 min).
+* **Démo YouTube (≤ 2:35) :** Appel 1 `+44` EN (Switchboard → Curie, interruption, jauge Sync, SMS) → Appel 2 `+33` **FR** (même numéro appelant → Curie rappelle le point faible en `fr-FR-Journey-F` → *Convaincant*) → 30s d'architecture Twilio.
 
 ## Licence
 [MIT](LICENSE)

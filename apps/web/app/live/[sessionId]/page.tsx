@@ -45,8 +45,8 @@ export default function LiveSessionPage() {
     <main className="container">
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
         <div>
-          <Link href="/" className="muted" style={{ fontSize: '0.88rem' }}>
-            &larr; Back to Switchboard
+          <Link href="/live" className="muted" style={{ fontSize: '0.88rem' }}>
+            &larr; All Live Calls
           </Link>
           <h1 style={{ fontSize: '1.85rem', marginTop: '0.25rem' }}>
             Live Session · <span className="mono">{sessionId}</span>
@@ -54,7 +54,9 @@ export default function LiveSessionPage() {
         </div>
         <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
           <span className="pill pill-warn">{PERSONA_SPECS[doc.persona].displayName}</span>
+          <span className="pill">{doc.language.toUpperCase()}</span>
           <span className="pill">{doc.difficulty.toUpperCase()}</span>
+          <span className="pill mono">#{doc.pairingCode}</span>
           <span className={`pill ${mode === 'sync' ? 'pill-good' : ''}`}>
             {mode === 'sync' ? 'Twilio Sync Live' : mode === 'fixture' ? 'Fixture Mode' : 'Connecting...'}
           </span>

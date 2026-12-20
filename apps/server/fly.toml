@@ -1,0 +1,41 @@
+# Fly.io always-on container for EchoSpar Voice / TAC Server
+# Regions: `lhr` (London) closest to UK +44 & FR +33 PSTN traffic (use `cdg` as alternative).
+app = "echospar-server"
+primary_region = "lhr"
+
+[build]
+  dockerfile = "Dockerfile"
+  ignorefile = "../../.gitignore"
+
+[env]
+  NODE_ENV = "production"
+  HOST = "0.0.0.0"
+  PORT = "8000"
+  TTS_PROVIDER = "Google"
+  LLM_PROVIDER = "gemini"
+  LLM_MODEL = "gemini-2.5-flash"
+  EVAL_MODEL = "gemini-2.5-flash"
+  TWILIO_VALIDATE_SIGNATURE = "1"
+  CR_MIDCALL_VOICE_SWITCH = "1"
+  MAX_CALL_DURATION_SECONDS = "180"
+  MAX_CONCURRENT_CALLS = "5"
+
+[http_service]
+  internal_port = 8000
+  force_https = true
+  # CRITICAL: keep always-on so ConversationRelay WebSockets never hit cold starts mid-call
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+  processes = ["app"]
+
+  [[http_service.checks]]
+    grace_period = "10s"
+    interval = "30s"
+    method = "GET"
+    timeout = "5s"
+    path = "/health"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

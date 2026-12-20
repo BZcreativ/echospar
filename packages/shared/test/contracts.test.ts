@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
   CallerHistorySchema,
+  SessionDocSchema,
   TurnEvalSchema,
   canonicalizeE164,
   clampTurnEval,
   computeVerdict,
+  createInitialSessionState,
   smoothCaseStrength,
   syncSessionDocKey,
+  toPublicSessionDoc,
 } from '../src/index';
 
 describe('@echospar/shared contracts', () => {
@@ -71,5 +74,30 @@ describe('@echospar/shared contracts', () => {
     expect(canonicalizeE164('0044 7700 900123')).toBe('+447700900123');
     expect(canonicalizeE164('+33 6 12 34 56 78')).toBe('+33612345678');
     expect(syncSessionDocKey('CA123')).toBe('session:CA123');
+  });
+
+  it('strips all raw phone numbers and PII inside toPublicSessionDoc (Zero-PII Sync rule)', () => {
+    const state = createInitialSessionState({
+      sessionId: 'sess-zero-pii',
+      callSid: 'CA999',
+      callerKey: { kind: 'pstn', canonical: '+447700900123', hash: 'a'.repeat(64) },
+      language: 'fr',
+      pairingCode: '4821',
+    });
+    state.smsConsent = {
+      granted: true,
+      number: '+33612345678',
+      grantedAt: new Date().toISOString(),
+      consentText: 'oui',
+    };
+
+    const doc = toPublicSessionDoc(state, { caseStrength: [], transcriptTail: 'hello' });
+    const serialized = JSON.stringify(doc);
+    expect(SessionDocSchema.safeParse(doc).success).toBe(true);
+    expect(serialized).not.toContain('+447700900123');
+    expect(serialized).not.toContain('+33612345678');
+    expect(doc.smsConsentGranted).toBe(true);
+    expect(doc.language).toBe('fr');
+    expect(doc.pairingCode).toBe('4821');
   });
 });

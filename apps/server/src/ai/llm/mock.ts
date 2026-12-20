@@ -1,9 +1,7 @@
 import type { EvaluateTurnRequest, LLMProvider, StreamTurnRequest, TurnEval } from '@echospar/shared';
 
-const MOCK_REPLIES: Record<StreamTurnRequest['persona'], string[]> = {
-  switchboard: [
-    'Patching you straight through—stand by for cross-examination.',
-  ],
+const MOCK_REPLIES_EN: Record<StreamTurnRequest['persona'], string[]> = {
+  switchboard: ['Patching you straight through—stand by for cross-examination.'],
   curie: [
     'You repeated the textbook phrase. Explain the physical mechanism to me as if I were twelve.',
     'That analogy breaks under pressure. What measurable result would actually falsify your hypothesis?',
@@ -21,6 +19,23 @@ const MOCK_REPLIES: Record<StreamTurnRequest['persona'], string[]> = {
   ],
 };
 
+const MOCK_REPLIES_FR: Record<StreamTurnRequest['persona'], string[]> = {
+  switchboard: ['Je vous passe la ligne — préparez votre défense.'],
+  curie: [
+    'Vous avez répété la théorie. Expliquez-moi le mécanisme physique comme si j’avais douze ans.',
+    'Cette limite est enfin chiffrée. Quel résultat expérimental prouverait définitivement que votre hypothèse tient ?',
+    'Bien mieux — mais pouvez-vous reproduire ce résultat hors du laboratoire ?',
+  ],
+  socrates: [
+    'Vous supposez que cette définition est évidente. Qu’est-ce qui vous en rend certain ?',
+    'Cela contredit votre phrase précédente. Quelle hypothèse êtes-vous prêt à abandonner ?',
+  ],
+  investor: [
+    'Assez parlé de la vision. Qu’est-ce qui empêche un concurrent bien financé de vous copier dès le trimestre prochain ?',
+    'Vous évitez encore l’économie unitaire. Quel est votre coût d’acquisition client ?',
+  ],
+};
+
 function chunkWords(text: string): string[] {
   return text.split(/(\s+)/).filter(Boolean);
 }
@@ -30,13 +45,18 @@ export class MockLLMProvider implements LLMProvider {
   private turnCounters = new Map<string, number>();
 
   async *streamTurn(req: StreamTurnRequest): AsyncIterable<string> {
-    const options = MOCK_REPLIES[req.persona];
-    const idx = this.turnCounters.get(req.persona) ?? 0;
-    this.turnCounters.set(req.persona, idx + 1);
+    const isFrench = req.systemPrompt.includes('LANGUAGE: Reply strictly in natural spoken French');
+    const table = isFrench ? MOCK_REPLIES_FR : MOCK_REPLIES_EN;
+    const key = `${req.persona}:${isFrench ? 'fr' : 'en'}`;
+    const options = table[req.persona];
+    const idx = this.turnCounters.get(key) ?? 0;
+    this.turnCounters.set(key, idx + 1);
 
     let reply = options[idx % options.length] ?? 'Defend that claim with concrete evidence.';
     if (req.systemPrompt.includes('REMATCH CONTEXT') && idx === 0) {
-      reply = `Before we move on—last time you left your biggest gap unresolved. ${reply}`;
+      reply = isFrench
+        ? `La dernière fois, votre plus grande faille était restée sans réponse. ${reply}`
+        : `Before we move on—last time you left your biggest gap unresolved. ${reply}`;
     }
 
     for (const token of chunkWords(reply)) {
@@ -52,9 +72,10 @@ export class MockLLMProvider implements LLMProvider {
     const text = req.lastCallerTurn.trim();
     const wordCount = text.split(/\s+/).filter(Boolean).length;
     const hasNumbers = /\d+%?|\$\d+/.test(text);
-    const hasCausal = /\b(because|therefore|measured|tested|customers?|data|revenue|margin|proof|experiment|pilot)\b/i.test(
-      text,
-    );
+    const hasCausal =
+      /\b(because|therefore|measured|tested|customers?|data|revenue|margin|proof|experiment|pilot|car|donc|mesuré|testé|clients?|données|preuve|millikelvin|cycles?)\b/i.test(
+        text,
+      );
 
     const clarity = Math.min(95, Math.max(30, 42 + Math.min(wordCount, 28) * 1.4));
     const evidence = Math.min(95, Math.max(25, 35 + (hasNumbers ? 28 : 0) + (hasCausal ? 16 : 0)));

@@ -30,7 +30,7 @@ flowchart LR
   Server -.->|"Async (cap=1, never blocks voice)"| Eval["Shadow Evaluator"]
   Server <-->|"memoryMode: once (Voice) / always (SMS)"| Mem["Twilio Conversation Memory"]
   Eval -->|"EMA Case Strength"| Sync["Twilio Sync (Doc + Map)"]
-  Sync <-->|"15-min TTL token (opaque docKey)"| Web["apps/web (Next.js Dashboard)"]
+  Sync <-->|"15-min TTL token (Zero-PII docs)"| Web["apps/web (Next.js Dashboard + /live)"]
   Server -->|"Opt-in debrief"| SMS["Twilio Messaging (SMSChannel)"]
 ```
 
@@ -89,6 +89,9 @@ Safety caps enabled by default: 5-min max call duration, max 5 concurrent calls,
 * SMS debriefs require explicit verbal opt-in inside the `VERDICT_WRAPUP` state.
 
 **Note on Twilio Credits & Local Dev (Devpost Resources):** Free Twilio trials do **not** include ConversationRelay or Agent Connect — redeem the **$25 promo code** to unlock both (+ bonus voice minutes). Develop locally with **ngrok** to avoid idle hosting cost. Because promo codes **expire Jan 25, 2027 at 5:00 PM PT**, the **Feb 4–16 judging window** runs on your funded balance — keep the lower-cost **Voice JS SDK browser button**, usage triggers, and call caps active.
+
+* **3-Account Credit Strategy ($75 across 3 teammates):** Twilio forbids stacking multiple promo codes inside one Billing Group — keep **Account A** (E1 voice/SMS spikes), **Account B** (E2 Memory/Orchestrator), and **Account C** (clean Prod/Demo holding UK/FR numbers + Sync, Auto-Recharge OFF, ~$25–30 funded backup + 3-min judge cap for **Feb 4–16**).
+* **Bilingual YouTube Demo Arc (≤ 2:35):** Call 1 `+44` EN (Switchboard → Curie, barge-in, meter drop, SMS debrief) → Call 2 `+33` **FR** (same caller phone → Curie recalls Call 1's weakness in `fr-FR-Journey-F` → *Convincing*) → 30s Twilio-first architecture.
 
 ## License
 [MIT](LICENSE)

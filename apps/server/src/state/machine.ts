@@ -1,6 +1,7 @@
 import {
   CallStateEnum,
   DIFFICULTY_CONFIG,
+  type CallLanguage,
   type Difficulty,
   type SessionState,
   type SparringPersonaId,
@@ -14,27 +15,39 @@ export interface RouteDecision {
 }
 
 /**
- * 1-turn Switchboard router: infers persona and difficulty from a single caller
+ * 1-turn Switchboard router (EN + FR): infers persona and difficulty from a single caller
  * utterance so the 0:00–0:15 demo hook never devolves into a 3-turn IVR.
  */
 export function routeFromUtterance(utterance: string, defaultDifficulty: Difficulty = 'pressure'): RouteDecision {
   const lower = utterance.toLowerCase();
 
   let difficulty: Difficulty = defaultDifficulty;
-  if (/\b(practice|easy|warm.?up|gentle|slow)\b/.test(lower)) {
+  if (/\b(practice|easy|warm.?up|gentle|slow|entraînement|entrainement|facile|doucement)\b/.test(lower)) {
     difficulty = 'practice';
-  } else if (/\b(ruthless|brutal|hardcore|no mercy|harsh)\b/.test(lower)) {
+  } else if (/\b(ruthless|brutal|hardcore|no mercy|harsh|impitoyable|sans pitié|sans pitie)\b/.test(lower)) {
     difficulty = 'ruthless';
-  } else if (/\b(pressure|tough|hard|strict|interrupt)\b/.test(lower)) {
+  } else if (/\b(pressure|tough|hard|strict|interrupt|pression|difficile|exigeant)\b/.test(lower)) {
     difficulty = 'pressure';
   }
 
   let persona: SparringPersonaId = 'investor';
-  if (/\b(curie|thesis|physics|chemistry|science|stem|exam|paper|research|biology|math|equation|algorithm|quantum)\b/.test(lower)) {
+  if (
+    /\b(curie|thesis|thèse|these|physics|physique|chemistry|chimie|science|stem|exam|examen|paper|research|recherche|biology|math|equation|algorithm|quantum|quantique)\b/.test(
+      lower,
+    )
+  ) {
     persona = 'curie';
-  } else if (/\b(socrates|philosophy|ethics|debate|moral|truth|justice|policy|society|argument|free will|consciousness)\b/.test(lower)) {
+  } else if (
+    /\b(socrates|socrate|philosophy|philosophie|ethics|éthique|ethique|debate|débat|debat|moral|truth|vérité|justice|policy|society|argument|free will|consciousness)\b/.test(
+      lower,
+    )
+  ) {
     persona = 'socrates';
-  } else if (/\b(investor|pitch|startup|founder|saas|revenue|moat|pricing|seed|fundrais|market|b2b|customers?)\b/.test(lower)) {
+  } else if (
+    /\b(investor|investisseur|pitch|startup|founder|fondateur|saas|revenue|revenus|moat|pricing|seed|fundrais|levée|levee|market|marché|b2b|customers?|clients?)\b/.test(
+      lower,
+    )
+  ) {
     persona = 'investor';
   }
 
@@ -45,12 +58,25 @@ export function routeFromUtterance(utterance: string, defaultDifficulty: Difficu
   };
 }
 
+export function detectLanguageSwitchRequest(utterance: string): CallLanguage | null {
+  const lower = utterance.toLowerCase();
+  if (/\b(switch to french|speak french|in french|en français|en francais|parle français|passe en français)\b/.test(lower)) {
+    return 'fr';
+  }
+  if (/\b(switch to english|speak english|in english|en anglais|parle anglais|passe en anglais)\b/.test(lower)) {
+    return 'en';
+  }
+  return null;
+}
+
 export function isForgetMeRequest(utterance: string): boolean {
-  return /\bforget me\b|\bdelete my (data|history|memory)\b/i.test(utterance);
+  return /\b(forget me|oublie[- ]moi)\b|\b(delete my (data|history|memory)|efface mes (données|donnees|notes))\b/i.test(
+    utterance,
+  );
 }
 
 export function isEndRequest(utterance: string): boolean {
-  return /\b(end call|wrap up|i('?m| am) done|that'?s all|goodbye|hang up|give me the verdict)\b/i.test(
+  return /\b(end call|wrap up|i('?m| am) done|that'?s all|goodbye|hang up|give me the verdict|terminer|c'?est fini|au revoir|raccrocher|le verdict)\b/i.test(
     utterance,
   );
 }
@@ -61,11 +87,11 @@ export function parseSmsConsent(utterance: string, fallbackE164?: string): {
   number?: string;
 } {
   const lower = utterance.toLowerCase();
-  if (/\b(no|nope|don'?t|skip|pass|not now|cancel)\b/.test(lower)) {
+  if (/\b(no|nope|don'?t|skip|pass|not now|cancel|non|pas maintenant|annule)\b/.test(lower)) {
     return { decided: true, granted: false };
   }
   const phoneMatch = utterance.replace(/[\s()-]/g, '').match(/\+?\d{9,15}/);
-  if (/\b(yes|yeah|yep|sure|please|send|text)\b/.test(lower) || phoneMatch) {
+  if (/\b(yes|yeah|yep|sure|please|send|text|oui|d'?accord|envoie|vas[- ]y)\b/.test(lower) || phoneMatch) {
     return {
       decided: true,
       granted: true,

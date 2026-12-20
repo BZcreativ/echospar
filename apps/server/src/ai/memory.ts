@@ -1,5 +1,5 @@
 import { MemoryPromptBuilder, type ConversationSession, type TACMemoryResponse } from 'twilio-agent-connect';
-import type { Difficulty, PersonaId } from '@echospar/shared';
+import type { CallLanguage, Difficulty, PersonaId } from '@echospar/shared';
 import { buildPersonaSystemPrompt } from './prompts';
 
 /**
@@ -10,6 +10,7 @@ import { buildPersonaSystemPrompt } from './prompts';
 export function composePromptWithMemory(params: {
   persona: PersonaId;
   difficulty: Difficulty;
+  language?: CallLanguage;
   topic?: string;
   priorWeakness?: string;
   memory?: TACMemoryResponse;
@@ -18,6 +19,7 @@ export function composePromptWithMemory(params: {
   const basePrompt = buildPersonaSystemPrompt({
     persona: params.persona,
     difficulty: params.difficulty,
+    language: params.language,
     topic: params.topic,
     priorWeakness: params.priorWeakness,
   });

@@ -25,7 +25,7 @@ export default function HomePage() {
 
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.85rem', marginTop: '1.6rem' }}>
           <CallButton />
-          <Link href="/live/demo-session" className="btn btn-secondary">
+          <Link href="/live" className="btn btn-secondary">
             Open Live Case Strength Meter &rarr;
           </Link>
         </div>
@@ -33,17 +33,17 @@ export default function HomePage() {
 
       <section className="grid-2" style={{ marginTop: '2.2rem' }}>
         <div className="card">
-          <div className="pill" style={{ marginBottom: '0.5rem' }}>United Kingdom Line</div>
+          <div className="pill" style={{ marginBottom: '0.5rem' }}>United Kingdom Line · EN</div>
           <div className="mono" style={{ fontSize: '1.35rem', fontWeight: 700 }}>{ukNumber}</div>
           <p className="muted" style={{ fontSize: '0.9rem', marginTop: '0.35rem' }}>
-            UK long code supporting inbound voice &amp; two-way SMS rematch debriefs.
+            English default (`en-GB-Journey-*`) + mid-call switch to French &amp; two-way SMS rematch debriefs.
           </p>
         </div>
         <div className="card">
-          <div className="pill" style={{ marginBottom: '0.5rem' }}>France Line</div>
+          <div className="pill" style={{ marginBottom: '0.5rem' }}>France Line · FR</div>
           <div className="mono" style={{ fontSize: '1.35rem', fontWeight: 700 }}>{frNumber}</div>
           <p className="muted" style={{ fontSize: '0.9rem', marginTop: '0.35rem' }}>
-            French PSTN access with zero US A2P 10DLC SMS registration delays.
+            French default (`fr-FR-Journey-*`) — dial `+44` then `+33` from the same phone for a bilingual rematch!
           </p>
         </div>
       </section>

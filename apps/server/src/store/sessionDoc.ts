@@ -1,13 +1,21 @@
 import type Twilio from 'twilio';
-import { syncSessionDocKey, type SessionDoc } from '@echospar/shared';
+import {
+  ACTIVE_SESSION_DOC_NAME,
+  syncSessionDocKey,
+  type ActiveSessionPointer,
+  type SessionDoc,
+} from '@echospar/shared';
 
 export interface SessionDocWriter {
   create(doc: SessionDoc): Promise<void>;
   patch(sessionId: string, partial: Partial<SessionDoc>): Promise<void>;
+  setActivePointer(pointer: ActiveSessionPointer): Promise<void>;
+  getActivePointer(): Promise<ActiveSessionPointer | null>;
 }
 
 export class NoopSessionDocWriter implements SessionDocWriter {
   private readonly docs = new Map<string, SessionDoc>();
+  private activePointer: ActiveSessionPointer | null = null;
 
   async create(doc: SessionDoc): Promise<void> {
     this.docs.set(doc.sessionId, doc);
@@ -17,6 +25,14 @@ export class NoopSessionDocWriter implements SessionDocWriter {
     const existing = this.docs.get(sessionId);
     if (!existing) return;
     this.docs.set(sessionId, { ...existing, ...partial });
+  }
+
+  async setActivePointer(pointer: ActiveSessionPointer): Promise<void> {
+    this.activePointer = pointer;
+  }
+
+  async getActivePointer(): Promise<ActiveSessionPointer | null> {
+    return this.activePointer;
   }
 
   get(sessionId: string): SessionDoc | undefined {
@@ -56,6 +72,31 @@ export class TwilioSyncSessionDocWriter implements SessionDocWriter {
       await this.docsRef()(uniqueName).update({ data: merged });
     } catch (err) {
       console.warn(`[SessionDocWriter:${uniqueName}] patch failed (non-fatal):`, err);
+    }
+  }
+
+  async setActivePointer(pointer: ActiveSessionPointer): Promise<void> {
+    try {
+      await this.docsRef()(ACTIVE_SESSION_DOC_NAME).update({ data: pointer });
+    } catch (err: unknown) {
+      const status = (err as { status?: number })?.status;
+      if (status === 404) {
+        await this.docsRef().create({ uniqueName: ACTIVE_SESSION_DOC_NAME, data: pointer, ttl: 86400 });
+      } else {
+        console.warn('[SessionDocWriter:active-pointer] update failed (non-fatal):', err);
+      }
+    }
+  }
+
+  async getActivePointer(): Promise<ActiveSessionPointer | null> {
+    try {
+      const doc = await this.docsRef()(ACTIVE_SESSION_DOC_NAME).fetch();
+      if (!doc.data || Object.keys(doc.data).length === 0) return null;
+      return doc.data as ActiveSessionPointer;
+    } catch (err: unknown) {
+      const status = (err as { status?: number })?.status;
+      if (status === 404) return null;
+      return null;
     }
   }
 }

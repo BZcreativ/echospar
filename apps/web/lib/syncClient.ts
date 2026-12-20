@@ -1,21 +1,27 @@
 import { SyncClient } from 'twilio-sync';
-import type { CallerHistory, SessionDoc } from '@echospar/shared';
+import {
+  ACTIVE_SESSION_DOC_NAME,
+  type ActiveSessionPointer,
+  type CallerHistory,
+  type SessionDoc,
+} from '@echospar/shared';
 
 export const DEMO_SESSION_DOC: SessionDoc = {
   sessionId: 'demo-session',
   callSid: 'CA00000000000000000000000000000000',
-  callerKey: { kind: 'client', canonical: 'client:demo-user', hash: 'demo-hash-000000000000' },
+  callerKind: 'client',
+  callerHash: 'demo-hash-000000000000',
   state: 'SPARRING_ACTIVE',
   persona: 'curie',
   difficulty: 'pressure',
+  language: 'en',
+  pairingCode: '4821',
   topic: 'Solid-state electrolyte dendrite suppression',
   turnIndex: 3,
   startedAt: '2026-12-20T12:00:00.000Z',
   voiceSwapAcked: true,
-  armedSilenceTimer: true,
   warningIssued: false,
-  consecutiveLowTurns: 0,
-  smsConsent: { granted: false },
+  smsConsentGranted: false,
   evalDegraded: false,
   lastEval: {
     turn_index: 3,
@@ -68,7 +74,7 @@ export interface SyncSubscription {
 }
 
 /**
- * Subscribes to a single Twilio Sync Document (`session:{sessionId}`).
+ * Subscribes to a single Zero-PII Twilio Sync Document (`session:{sessionId}`).
  * ALWAYS calls `doc.close()` and `client.shutdown()` on unmount to protect
  * the 200 endpoint-hours/month free tier.
  */
@@ -106,6 +112,67 @@ export async function subscribeToSessionDoc(
     };
   } catch {
     onUpdate(DEMO_SESSION_DOC);
+    return { mode: 'fixture', close: () => {} };
+  }
+}
+
+/**
+ * Auto-attaches `/live` to the latest active PSTN or browser call via
+ * the `echospar:active-session` Twilio Sync pointer Document.
+ */
+export async function subscribeToActiveSession(
+  onPointer: (pointer: ActiveSessionPointer | null, mode: 'sync' | 'fixture') => void,
+): Promise<SyncSubscription> {
+  try {
+    const res = await fetch('/api/sync-token?sessionId=active-watcher');
+    const payload = (await res.json()) as { mode: 'sync' | 'fixture'; token?: string };
+
+    if (payload.mode !== 'sync' || !payload.token) {
+      onPointer(
+        {
+          sessionId: 'demo-session',
+          pairingCode: DEMO_SESSION_DOC.pairingCode,
+          persona: DEMO_SESSION_DOC.persona,
+          language: DEMO_SESSION_DOC.language,
+          updatedAt: DEMO_SESSION_DOC.startedAt,
+        },
+        'fixture',
+      );
+      return { mode: 'fixture', close: () => {} };
+    }
+
+    const client = new SyncClient(payload.token);
+    const doc = await client.document(ACTIVE_SESSION_DOC_NAME);
+    if (doc.data && Object.keys(doc.data).length > 0) {
+      onPointer(doc.data as ActiveSessionPointer, 'sync');
+    } else {
+      onPointer(null, 'sync');
+    }
+
+    const handler = (event: { data: unknown }) => {
+      onPointer(event.data as ActiveSessionPointer, 'sync');
+    };
+    doc.on('updated', handler);
+
+    return {
+      mode: 'sync',
+      close: () => {
+        doc.off('updated', handler);
+        void doc.close();
+        void client.shutdown();
+      },
+    };
+  } catch {
+    onPointer(
+      {
+        sessionId: 'demo-session',
+        pairingCode: DEMO_SESSION_DOC.pairingCode,
+        persona: DEMO_SESSION_DOC.persona,
+        language: DEMO_SESSION_DOC.language,
+        updatedAt: DEMO_SESSION_DOC.startedAt,
+      },
+      'fixture',
+    );
     return { mode: 'fixture', close: () => {} };
   }
 }

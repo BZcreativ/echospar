@@ -2,12 +2,19 @@ import { describe, expect, it, vi } from 'vitest';
 import Twilio from 'twilio';
 import { createInitialSessionState, type TurnEval } from '@echospar/shared';
 import { InterruptHistoryTracker } from '../src/voice/interrupt';
-import { VoiceSwapBuffer, buildVoiceConfigMessage } from '../src/voice/cr-config';
-import { buildConversationRelayOptions } from '../src/voice/twiml';
+import { buildConversationRelayOptions, detectInitialLanguage } from '../src/voice/twiml';
+import { VoiceSwapBuffer, buildLanguageSwitchMessage, buildVoiceConfigMessage } from '../src/voice/cr-config';
 import { mintWsToken, verifyWsToken } from '../src/security/wsToken';
 import { callerKeyFromTwilio, hashCallerIdentity } from '../src/security/hash';
 import { verifyTwilioWebhookSignature } from '../src/security/signature';
-import { applyEvalToState, routeFromUtterance } from '../src/state/machine';
+import {
+  applyEvalToState,
+  detectLanguageSwitchRequest,
+  isForgetMeRequest,
+  parseSmsConsent,
+  routeFromUtterance,
+} from '../src/state/machine';
+import { formatSmsDebrief } from '../src/messaging/debrief';
 import { finishSession } from '../src/state/finish';
 import { InMemoryCallerStore } from '../src/store/callerStore';
 import { NoopSessionDocWriter } from '../src/store/sessionDoc';
@@ -184,5 +191,47 @@ describe('EchoSpar server core invariants', () => {
     expect(opts.speechTimeout).toBe(700);
     expect(opts.events).toBe('config-updated');
     expect(Object.keys(opts)).not.toContain('turnDetection');
+  });
+
+  it('supports EN/FR bilingual detection, switching, routing, and SMS debrief', () => {
+    expect(detectInitialLanguage('+33612345678')).toBe('fr');
+    expect(detectInitialLanguage('0033142685300')).toBe('fr');
+    expect(detectInitialLanguage('+447700900123')).toBe('en');
+
+    expect(detectLanguageSwitchRequest('On peut passer en français ?')).toBe('fr');
+    expect(detectLanguageSwitchRequest('Please switch to English')).toBe('en');
+    expect(isForgetMeRequest('oublie-moi s’il te plaît')).toBe(true);
+    expect(parseSmsConsent('oui envoie', '+33612345678')).toMatchObject({
+      decided: true,
+      granted: true,
+      number: '+33612345678',
+    });
+    expect(routeFromUtterance('Je veux défendre ma thèse de physique impitoyable')).toMatchObject({
+      persona: 'curie',
+      difficulty: 'ruthless',
+    });
+
+    const langMsg = buildLanguageSwitchMessage('fr', 'curie');
+    expect(langMsg).toEqual({
+      type: 'language',
+      transcriptionLanguage: 'fr-FR',
+      ttsLanguage: 'fr-FR',
+    });
+
+    const debriefFr = formatSmsDebrief(
+      {
+        sessionId: 'S-FR',
+        persona: 'curie',
+        difficulty: 'pressure',
+        endedAt: new Date().toISOString(),
+        verdict: 'convincing',
+        scores: { clarity: 82, evidence: 79, logic: 81, resilience: 76 },
+        caseStrength: 80,
+        weakest_objection: 'Préciser les conditions limites.',
+      },
+      'fr',
+    );
+    expect(debriefFr).toContain('Débrief EchoSpar');
+    expect(debriefFr).toContain('Convaincant');
   });
 });

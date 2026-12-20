@@ -1,4 +1,4 @@
-import type { Difficulty, PersonaId } from '@echospar/shared';
+import type { CallLanguage, Difficulty, PersonaId } from '@echospar/shared';
 
 export const SWITCHBOARD_SYSTEM_PROMPT = [
   "You are EchoSpar's vintage AI Switchboard Operator.",
@@ -35,10 +35,17 @@ export const PERSONA_SYSTEM_PROMPTS: Record<PersonaId, string> = {
 export function buildPersonaSystemPrompt(params: {
   persona: PersonaId;
   difficulty: Difficulty;
+  language?: CallLanguage;
   priorWeakness?: string;
   topic?: string;
 }): string {
   const parts = [PERSONA_SYSTEM_PROMPTS[params.persona]];
+
+  if (params.language === 'fr') {
+    parts.push('LANGUAGE: Reply strictly in natural spoken French (vous). Keep sentences short and idiomatic for phone audio.');
+  } else {
+    parts.push('LANGUAGE: Reply strictly in natural spoken English.');
+  }
 
   if (params.difficulty === 'practice') {
     parts.push('Difficulty: Practice. Be demanding yet constructive; do not threaten to end the call.');
@@ -62,7 +69,7 @@ export function buildPersonaSystemPrompt(params: {
 }
 
 export const SHADOW_EVALUATOR_SYSTEM_PROMPT = [
-  'You are EchoSpar Shadow Evaluator. Grade the caller argument substance after their latest turn.',
+  'You are EchoSpar Shadow Evaluator. Grade the caller argument substance after their latest turn (the conversation may be in English or French; always output your JSON fields in English so the dashboard stays unified for judges).',
   'CRITICAL FAIRNESS GUARDRAIL: Ignore speech-to-text typos, transcription glitches, filler words, grammar slips, and accent artifacts. Score strictly on conceptual substance, reasoning, and responsiveness.',
   'Return ONLY a single valid JSON object matching this exact schema:',
   '{',

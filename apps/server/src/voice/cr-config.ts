@@ -1,6 +1,13 @@
 import type { WebSocket } from 'ws';
-import { DIFFICULTY_CONFIG, type Difficulty, type PersonaId } from '@echospar/shared';
+import {
+  DIFFICULTY_CONFIG,
+  PERSONA_SPECS,
+  type CallLanguage,
+  type Difficulty,
+  type PersonaId,
+} from '@echospar/shared';
 import type { ServerConfig } from '../config';
+import { resolveVoiceForLanguage } from './twiml';
 
 /**
  * ONLY module in the entire repository allowed to send raw control frames
@@ -23,6 +30,12 @@ export interface VoiceConfigPayload {
   };
 }
 
+export interface LanguageSwitchPayload {
+  type: 'language';
+  transcriptionLanguage: string;
+  ttsLanguage: string;
+}
+
 /**
  * Builds a voice-only ConversationRelay `config` message.
  * CRITICAL (P0-2): NEVER include `conversationConfiguration` here — ConversationRelay
@@ -32,14 +45,16 @@ export function buildVoiceConfigMessage(
   config: ServerConfig,
   persona: PersonaId,
   difficulty: Difficulty,
+  language: CallLanguage = 'en',
 ): VoiceConfigPayload {
   const diff = DIFFICULTY_CONFIG[difficulty];
+  const { voice } = resolveVoiceForLanguage(config, persona, language);
   return {
     type: 'config',
     language: {
       code: 'current',
       ttsProvider: config.ttsProvider,
-      voice: config.personaVoices[persona],
+      voice,
     },
     session: {
       speechTimeout: diff.speechTimeout,
@@ -50,18 +65,53 @@ export function buildVoiceConfigMessage(
   };
 }
 
+export function buildLanguageSwitchMessage(
+  language: CallLanguage,
+  persona: PersonaId,
+): LanguageSwitchPayload {
+  const spec = PERSONA_SPECS[persona];
+  const locale = language === 'fr' ? spec.frLocale : spec.ttsLocale;
+  return {
+    type: 'language',
+    transcriptionLanguage: locale,
+    ttsLanguage: locale,
+  };
+}
+
 export function sendVoiceConfigSwap(
   ws: WebSocket | null,
   config: ServerConfig,
   persona: PersonaId,
   difficulty: Difficulty,
+  language: CallLanguage = 'en',
 ): boolean {
   if (!config.crMidcallVoiceSwitch || !ws || ws.readyState !== ws.OPEN) {
     return false;
   }
-  const payload = buildVoiceConfigMessage(config, persona, difficulty);
+  const payload = buildVoiceConfigMessage(config, persona, difficulty, language);
   ws.send(JSON.stringify(payload));
   return true;
+}
+
+/**
+ * Switches both spoken/transcribed language (when changed) AND persona voice mid-call.
+ */
+export function sendLanguageAndVoiceSwap(
+  ws: WebSocket | null,
+  config: ServerConfig,
+  persona: PersonaId,
+  difficulty: Difficulty,
+  targetLanguage: CallLanguage,
+  previousLanguage: CallLanguage,
+): boolean {
+  if (!config.crMidcallVoiceSwitch || !ws || ws.readyState !== ws.OPEN) {
+    return false;
+  }
+  if (targetLanguage !== previousLanguage) {
+    const langMsg = buildLanguageSwitchMessage(targetLanguage, persona);
+    ws.send(JSON.stringify(langMsg));
+  }
+  return sendVoiceConfigSwap(ws, config, persona, difficulty, targetLanguage);
 }
 
 /**
