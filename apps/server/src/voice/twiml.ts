@@ -18,6 +18,7 @@ export interface RelayTwimlOptions {
   interruptible: 'any' | 'speech' | 'none';
   interruptSensitivity: 'low' | 'medium' | 'high';
   ignoreBackchannel: boolean;
+  events?: string;
   intelligenceService?: string;
 }
 
@@ -42,6 +43,10 @@ export function buildConversationRelayOptions(
     interruptSensitivity: diff.interruptSensitivity,
     ignoreBackchannel: true,
   };
+
+  if (config.crMidcallVoiceSwitch) {
+    opts.events = 'config-updated';
+  }
 
   if (config.ciEnabled && config.twilioIntelligenceServiceSid) {
     opts.intelligenceService = config.twilioIntelligenceServiceSid;

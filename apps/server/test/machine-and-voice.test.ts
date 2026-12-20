@@ -1,9 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
+import Twilio from 'twilio';
 import { createInitialSessionState, type TurnEval } from '@echospar/shared';
 import { InterruptHistoryTracker } from '../src/voice/interrupt';
 import { VoiceSwapBuffer, buildVoiceConfigMessage } from '../src/voice/cr-config';
+import { buildConversationRelayOptions } from '../src/voice/twiml';
 import { mintWsToken, verifyWsToken } from '../src/security/wsToken';
-import { callerKeyFromTwilio } from '../src/security/hash';
+import { callerKeyFromTwilio, hashCallerIdentity } from '../src/security/hash';
+import { verifyTwilioWebhookSignature } from '../src/security/signature';
 import { applyEvalToState, routeFromUtterance } from '../src/state/machine';
 import { finishSession } from '../src/state/finish';
 import { InMemoryCallerStore } from '../src/store/callerStore';
@@ -153,5 +156,33 @@ describe('EchoSpar server core invariants', () => {
     );
     await worker.waitForIdle('S3');
     expect(seen).toEqual([{ degraded: true, turn: 1 }]);
+  });
+
+  it('uses keyed HMAC-SHA256 for caller hashing (resistant to bare phone reversal)', () => {
+    const k1 = callerKeyFromTwilio('0044 7700 900123', 'secret-a');
+    const k2 = callerKeyFromTwilio('+447700900123', 'secret-a');
+    const k3 = callerKeyFromTwilio('+447700900123', 'secret-b');
+    expect(k1.hash).toBe(k2.hash);
+    expect(k1.hash).not.toBe(k3.hash);
+    expect(k1.hash).toBe(hashCallerIdentity('+447700900123', 'secret-a'));
+  });
+
+  it('validates X-Twilio-Signature on webhooks and rejects forged requests', () => {
+    const authToken = 'test_auth_token_123';
+    const url = 'https://echospar.fly.dev/status-callback';
+    const body = { CallSid: 'CA12345', CallStatus: 'completed' };
+    const validSig = Twilio.getExpectedTwilioSignature(authToken, url, body);
+    expect(verifyTwilioWebhookSignature({ authToken, signature: validSig, url, body })).toBe(true);
+    expect(verifyTwilioWebhookSignature({ authToken, signature: 'forged-sig', url, body })).toBe(false);
+    expect(verifyTwilioWebhookSignature({ authToken, signature: undefined, url, body })).toBe(false);
+  });
+
+  it('builds TAC-compliant ConversationRelay options reconciled with <=1.2s target', () => {
+    const cfg = loadServerConfig();
+    const opts = buildConversationRelayOptions(cfg, 'switchboard', 'pressure');
+    expect(opts.ttsProvider).toBe('Google');
+    expect(opts.speechTimeout).toBe(700);
+    expect(opts.events).toBe('config-updated');
+    expect(Object.keys(opts)).not.toContain('turnDetection');
   });
 });

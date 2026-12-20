@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import Fastify from 'fastify';
 import Twilio from 'twilio';
 import {
   MemoryPromptBuilder,
@@ -7,12 +8,14 @@ import {
   TACConfig,
   TACServer,
   VoiceChannel,
+  createLogger,
 } from 'twilio-agent-connect';
 import {
   CallStateEnum,
   DIFFICULTY_CONFIG,
   PERSONA_SPECS,
   createInitialSessionState,
+  isClientIdentity,
   smoothCaseStrength,
   syncSessionDocKey,
   type CaseStrengthPoint,
@@ -23,6 +26,7 @@ import { createLLMProvider } from './ai/llm/index';
 import { ShadowEvaluatorWorker } from './ai/evaluator';
 import { composePromptWithMemory } from './ai/memory';
 import { callerKeyFromTwilio } from './security/hash';
+import { resolveWebhookUrl, verifyTwilioWebhookSignature } from './security/signature';
 import { mintWsToken, verifyWsToken } from './security/wsToken';
 import { CallLimiter } from './security/limits';
 import { buildConversationRelayOptions } from './voice/twiml';
@@ -50,6 +54,15 @@ interface LiveCallContext {
   rawPhone?: string;
 }
 
+interface PendingSetupInfo {
+  callSid: string;
+  sessionId: string;
+  from: string;
+  rawPhone?: string;
+  token?: string;
+  verified: boolean;
+}
+
 const config = loadServerConfig();
 const llm = createLLMProvider(config);
 const evaluator = new ShadowEvaluatorWorker(llm);
@@ -73,6 +86,24 @@ const sessionDocWriter: SessionDocWriter = useSync
 
 const liveCalls = new Map<string, LiveCallContext>();
 const callSidToSessionId = new Map<string, string>();
+const pendingSetups = new Map<string, PendingSetupInfo>();
+
+async function terminateCall(callSid: string, conversationId?: string): Promise<void> {
+  if (twilioClient && callSid.startsWith('CA')) {
+    try {
+      await twilioClient.calls(callSid).update({ status: 'completed' });
+      return;
+    } catch (err) {
+      console.warn(`[terminateCall:${callSid}] REST hangup failed, falling back to WS close:`, err);
+    }
+  }
+  if (conversationId) {
+    const ws = voiceChannel.getWebsocket(conversationId as never);
+    if (ws && ws.readyState === ws.OPEN) {
+      ws.send(JSON.stringify({ type: 'end' }));
+    }
+  }
+}
 
 const tacConfig = TACConfig.fromEnv();
 const tac = await TAC.create({ config: tacConfig });
@@ -96,6 +127,7 @@ const finishDeps = {
       clearTimeout(ctx.maxDurationTimer);
       ctx.silence.cancel();
       callSidToSessionId.delete(ctx.state.callSid);
+      pendingSetups.delete(ctx.state.callSid);
       limiter.release(ctx.state.callSid);
       liveCalls.delete(sessionId);
     }
@@ -106,8 +138,18 @@ const finishDeps = {
 voiceChannel.onInboundCallTwiml(async (req) => {
   const sessionId = randomUUID();
   const callSid = req.callSid ?? `CA-${sessionId}`;
-  const callerKey = callerKeyFromTwilio(req.from, config.echoHashSalt);
+  const from = req.from ?? 'client:anonymous';
+  const callerKey = callerKeyFromTwilio(from, config.echoHashSalt);
   const wsToken = mintWsToken({ callSid, sessionId }, config.wsTokenSecret);
+
+  pendingSetups.set(callSid, {
+    callSid,
+    sessionId,
+    from,
+    rawPhone: isClientIdentity(from) ? undefined : callerKey.canonical,
+    token: wsToken,
+    verified: true,
+  });
 
   const history = await callerStore.get(callerKey.hash);
   const priorWeakness = history?.sessions[0]?.weakest_objection;
@@ -123,6 +165,38 @@ voiceChannel.onInboundCallTwiml(async (req) => {
       sessionId,
     },
   };
+});
+
+/**
+ * Authoritative ConversationRelay `setup` hook (`VoiceChannelEvents.onSetup`).
+ * Captures `from` (rawPhone for PSTN SMS opt-in fallback) and verifies the HMAC
+ * `customParameters.token` minted at TwiML time.
+ */
+voiceChannel.on('setup', (data: {
+  callSid: string;
+  from: string;
+  to: string;
+  customParameters?: Record<string, unknown>;
+}) => {
+  const rawToken =
+    typeof data.customParameters?.token === 'string' ? data.customParameters.token : undefined;
+  const verifiedPayload = rawToken ? verifyWsToken(rawToken, config.wsTokenSecret) : null;
+  const existing = pendingSetups.get(data.callSid);
+  const from = data.from || existing?.from || 'client:anonymous';
+  const isClient = isClientIdentity(from);
+
+  pendingSetups.set(data.callSid, {
+    callSid: data.callSid,
+    sessionId:
+      verifiedPayload?.sessionId ??
+      (typeof data.customParameters?.sessionId === 'string'
+        ? data.customParameters.sessionId
+        : existing?.sessionId ?? randomUUID()),
+    from,
+    rawPhone: isClient ? undefined : callerKeyFromTwilio(from, config.echoHashSalt).canonical,
+    token: rawToken,
+    verified: Boolean(verifiedPayload),
+  });
 });
 
 tac.onMessageReady(async ({ conversationId, message, memory, session, channel, abortSignal }) => {
@@ -151,18 +225,33 @@ tac.onMessageReady(async ({ conversationId, message, memory, session, channel, a
 
   let ctx = liveCalls.get(convId);
   if (!ctx) {
-    const params = (session as unknown as { metadata?: Record<string, string> })?.metadata;
-    const verified = params?.token ? verifyWsToken(params.token, config.wsTokenSecret) : null;
-    if (config.validateSignature && !verified) {
+    const sessionCallSid = (session as unknown as { callSid?: string })?.callSid;
+    const setupInfo =
+      (sessionCallSid ? pendingSetups.get(sessionCallSid) : undefined) ??
+      [...pendingSetups.values()].find((p) => p.sessionId === convId);
+
+    const metadataToken = (session as unknown as { metadata?: Record<string, unknown> })?.metadata?.token;
+    const tokenCandidate =
+      setupInfo?.token ?? (typeof metadataToken === 'string' ? metadataToken : undefined);
+    const tokenValid = Boolean(setupInfo?.verified || verifyWsToken(tokenCandidate, config.wsTokenSecret));
+
+    if (config.validateSignature && !tokenValid) {
       console.warn(`[WS] Rejected unauthenticated conversation ${convId}`);
+      if (sessionCallSid) {
+        await terminateCall(sessionCallSid, convId);
+      }
       return;
     }
-    const callSid = verified?.callSid ?? convId;
-    const callerKey = callerKeyFromTwilio(undefined, config.echoHashSalt);
+
+    const callSid = setupInfo?.callSid ?? sessionCallSid ?? convId;
+    const fromIdentity = setupInfo?.from ?? 'client:anonymous';
+    const callerKey = callerKeyFromTwilio(fromIdentity, config.echoHashSalt);
     const limit = limiter.tryAcquire(callSid, callerKey.hash);
     if (!limit.ok) {
+      await terminateCall(callSid, convId);
       return;
     }
+
     const prior = await callerStore.get(callerKey.hash);
     const state = createInitialSessionState({
       sessionId: convId,
@@ -173,6 +262,7 @@ tac.onMessageReady(async ({ conversationId, message, memory, session, channel, a
     transitionState(state, CallStateEnum.SWITCHBOARD);
     const maxDurationTimer = limiter.scheduleMaxDuration(() => {
       void finishSession(state, 'status_callback', finishDeps);
+      void terminateCall(callSid, convId);
     });
     ctx = {
       state,
@@ -182,6 +272,7 @@ tac.onMessageReady(async ({ conversationId, message, memory, session, channel, a
       }, 8000),
       caseStrength: [],
       maxDurationTimer,
+      rawPhone: setupInfo?.rawPhone,
     };
     liveCalls.set(convId, ctx);
     callSidToSessionId.set(callSid, convId);
@@ -285,7 +376,9 @@ tac.onMessageReady(async ({ conversationId, message, memory, session, channel, a
         })(),
         abortSignal !== undefined ? { signal: abortSignal } : undefined,
       );
+      const callSid = ctx.state.callSid;
       await finishSession(ctx.state, 'verdict', finishDeps);
+      await terminateCall(callSid, convId);
     }
     return;
   }
@@ -304,6 +397,7 @@ tac.onMessageReady(async ({ conversationId, message, memory, session, channel, a
   });
 
   // Fire-and-forget Shadow Evaluator (cap=1 per session, never blocks voice)
+  let pendingRuthlessHangup = false;
   evaluator.enqueue(
     convId,
     {
@@ -328,6 +422,7 @@ tac.onMessageReady(async ({ conversationId, message, memory, session, channel, a
           at: new Date().toISOString(),
         });
         if (outcome.triggerRuthlessHangup) {
+          pendingRuthlessHangup = true;
           transitionState(ctx.state, CallStateEnum.VERDICT_WRAPUP);
         }
       }
@@ -358,6 +453,20 @@ tac.onMessageReady(async ({ conversationId, message, memory, session, channel, a
     throw err;
   }
 
+  if (pendingRuthlessHangup) {
+    const callSid = ctx.state.callSid;
+    await voiceChannel.sendStreamingResponse(
+      conversationId,
+      (async function* () {
+        yield 'I warned you to bring concrete proof. This line is closed—come back when you have evidence.';
+      })(),
+      abortSignal !== undefined ? { signal: abortSignal } : undefined,
+    );
+    await finishSession(ctx.state, 'verdict', finishDeps);
+    await terminateCall(callSid, convId);
+    return;
+  }
+
   const maxTurns = DIFFICULTY_CONFIG[ctx.state.difficulty].maxTurns;
   if (ctx.state.turnIndex >= maxTurns || isEndRequest(message)) {
     transitionState(ctx.state, CallStateEnum.VERDICT_WRAPUP);
@@ -384,59 +493,145 @@ voiceChannel.onCallEnded(async (session) => {
   await finishSession(ctx.state, 'ws_close', finishDeps);
 });
 
+// Construct Fastify explicitly and pass it via TACServer's public `fastifyInstance` option
+// (eliminates unsafe `(server as any).fastify` cast).
+const app = Fastify({
+  loggerInstance: createLogger(),
+  trustProxy: true,
+});
+
+app.get('/health', async () => ({
+  ok: true,
+  tacMode: config.tacMode,
+  llmProvider: llm.name,
+  ttsProvider: config.ttsProvider,
+  activeCalls: limiter.activeCount(),
+  syncEnabled: useSync,
+  smsEnabled: config.smsEnabled,
+}));
+
+app.post('/status-callback', async (req, reply) => {
+  const body = (req.body ?? {}) as Record<string, string | string[] | undefined>;
+  if (config.validateSignature) {
+    const signature = typeof req.headers['x-twilio-signature'] === 'string'
+      ? req.headers['x-twilio-signature']
+      : undefined;
+    const url = resolveWebhookUrl(config.twilioVoicePublicDomain, '/status-callback');
+    if (!verifyTwilioWebhookSignature({ authToken: config.twilioAuthToken, signature, url, body })) {
+      return reply.code(403).send({ error: 'invalid_twilio_signature' });
+    }
+  }
+  const callSid = typeof body.CallSid === 'string' ? body.CallSid : undefined;
+  const callStatus = typeof body.CallStatus === 'string' ? body.CallStatus : undefined;
+  if (callSid && callStatus === 'completed') {
+    const sessionId = callSidToSessionId.get(callSid);
+    const ctx = sessionId ? liveCalls.get(sessionId) : undefined;
+    if (ctx) {
+      await finishSession(ctx.state, 'status_callback', finishDeps);
+    }
+  }
+  return { ok: true };
+});
+
+/**
+ * Single authority for Sync Access Tokens (15-min TTL, opaque `session:{id}` docKey).
+ * Note: Twilio Sync `SyncGrant` scopes to the Sync Service (not an individual Document key).
+ */
+app.get('/api/sync-token', async (req) => {
+  const query = (req.query ?? {}) as { sessionId?: string };
+  const sessionId = query.sessionId;
+  if (!sessionId || !config.twilioAccountSid || !config.twilioApiKey || !config.twilioApiSecret || !config.twilioSyncServiceSid) {
+    return { mode: 'fixture' };
+  }
+  const AccessToken = Twilio.jwt.AccessToken;
+  const SyncGrant = AccessToken.SyncGrant;
+  const token = new AccessToken(
+    config.twilioAccountSid,
+    config.twilioApiKey,
+    config.twilioApiSecret,
+    { identity: `viewer-${sessionId}`, ttl: 900 },
+  );
+  token.addGrant(new SyncGrant({ serviceSid: config.twilioSyncServiceSid }));
+  return {
+    mode: 'sync',
+    token: token.toJwt(),
+    docKey: syncSessionDocKey(sessionId),
+  };
+});
+
+/**
+ * Single authority for browser Voice JS SDK Access Tokens (15-min TTL).
+ * Enables free testing for international judges and stable `client:` rematch identity.
+ */
+app.get('/api/voice-token', async (req) => {
+  const query = (req.query ?? {}) as { identity?: string };
+  const rawIdentity = query.identity?.trim() || `echospar-${randomUUID().slice(0, 8)}`;
+  const identity = rawIdentity.startsWith('client:') ? rawIdentity.slice(7) : rawIdentity;
+  if (!config.twilioAccountSid || !config.twilioApiKey || !config.twilioApiSecret || !config.twilioTwimlAppSid) {
+    return {
+      mode: 'unconfigured',
+      reason: 'TWILIO_TWIML_APP_SID or API keys missing — run [SPIKE-3] to enable browser calling.',
+    };
+  }
+  const AccessToken = Twilio.jwt.AccessToken;
+  const VoiceGrant = AccessToken.VoiceGrant;
+  const token = new AccessToken(
+    config.twilioAccountSid,
+    config.twilioApiKey,
+    config.twilioApiSecret,
+    { identity, ttl: 900 },
+  );
+  token.addGrant(
+    new VoiceGrant({
+      outgoingApplicationSid: config.twilioTwimlAppSid,
+      incomingAllow: false,
+    }),
+  );
+  return {
+    mode: 'voice',
+    identity: `client:${identity}`,
+    token: token.toJwt(),
+  };
+});
+
+/**
+ * TwiML App webhook target for browser Voice JS SDK calls ([SPIKE-3]).
+ * Set VOICE_SDK_DIAL_FALLBACK=1 to bridge via `<Dial>` into the inbound PSTN number
+ * if WebRTC legs do not attach directly to ConversationRelay.
+ */
+app.post('/twiml/voice-sdk', async (req, reply) => {
+  const body = (req.body ?? {}) as Record<string, string | string[] | undefined>;
+  if (config.validateSignature) {
+    const signature = typeof req.headers['x-twilio-signature'] === 'string'
+      ? req.headers['x-twilio-signature']
+      : undefined;
+    const url = resolveWebhookUrl(config.twilioVoicePublicDomain, '/twiml/voice-sdk');
+    if (!verifyTwilioWebhookSignature({ authToken: config.twilioAuthToken, signature, url, body })) {
+      return reply.code(403).type('text/plain').send('Invalid Twilio signature');
+    }
+  }
+  const targetNumber = config.twilioPhoneNumbers[0];
+  if (process.env.VOICE_SDK_DIAL_FALLBACK === '1' && targetNumber) {
+    const twiml = new Twilio.twiml.VoiceResponse();
+    twiml.dial({ callerId: targetNumber }).number(targetNumber);
+    return reply.type('text/xml').send(twiml.toString());
+  }
+  // Default: redirect straight into the TAC inbound `/twiml` endpoint
+  const twiml = new Twilio.twiml.VoiceResponse();
+  twiml.redirect(resolveWebhookUrl(config.twilioVoicePublicDomain, '/twiml'));
+  return reply.type('text/xml').send(twiml.toString());
+});
+
 const server = new TACServer(tac, {
+  // Keeps TAC's PII-masking `createLogger()` while aligning Pino's `msgPrefix` type generic
+  fastifyInstance: app as never,
+  host: config.host,
+  port: config.port,
   voiceChannel,
   ...(smsChannel ? { messagingChannels: [smsChannel] } : {}),
 });
 
-// Expose custom health, status-callback, and single-key Sync token routes if Fastify instance is available
-const fastifyLike = (server as unknown as { fastify?: { get: Function; post: Function } }).fastify;
-if (fastifyLike) {
-  fastifyLike.get('/health', async () => ({
-    ok: true,
-    tacMode: config.tacMode,
-    llmProvider: llm.name,
-    activeCalls: limiter.activeCount(),
-    syncEnabled: useSync,
-    smsEnabled: config.smsEnabled,
-  }));
-
-  fastifyLike.post('/status-callback', async (req: { body?: { CallSid?: string; CallStatus?: string } }) => {
-    const callSid = req.body?.CallSid;
-    const callStatus = req.body?.CallStatus;
-    if (callSid && callStatus === 'completed') {
-      const sessionId = callSidToSessionId.get(callSid);
-      const ctx = sessionId ? liveCalls.get(sessionId) : undefined;
-      if (ctx) {
-        await finishSession(ctx.state, 'status_callback', finishDeps);
-      }
-    }
-    return { ok: true };
-  });
-
-  fastifyLike.get('/api/sync-token', async (req: { query?: { sessionId?: string } }) => {
-    const sessionId = req.query?.sessionId;
-    if (!sessionId || !config.twilioAccountSid || !config.twilioApiKey || !config.twilioApiSecret || !config.twilioSyncServiceSid) {
-      return { mode: 'fixture' };
-    }
-    const AccessToken = Twilio.jwt.AccessToken;
-    const SyncGrant = AccessToken.SyncGrant;
-    const token = new AccessToken(
-      config.twilioAccountSid,
-      config.twilioApiKey,
-      config.twilioApiSecret,
-      { identity: `viewer-${sessionId}`, ttl: 900 },
-    );
-    token.addGrant(new SyncGrant({ serviceSid: config.twilioSyncServiceSid }));
-    return {
-      mode: 'sync',
-      token: token.toJwt(),
-      docKey: syncSessionDocKey(sessionId),
-    };
-  });
-}
-
 await server.start();
 console.log(
-  `EchoSpar server listening (TAC 2.8.0 mode=${config.tacMode}, llm=${llm.name}, sync=${useSync}, sms=${config.smsEnabled})`,
+  `EchoSpar server listening (TAC 2.8.0 mode=${config.tacMode}, llm=${llm.name}, tts=${config.ttsProvider}, sync=${useSync}, sms=${config.smsEnabled})`,
 );

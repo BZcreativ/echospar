@@ -28,7 +28,7 @@ flowchart LR
   Server -.->|"Async (cap=1, never blocks voice)"| Eval["Shadow Evaluator"]
   Server <-->|"memoryMode: once (Voice) / always (SMS)"| Mem["Twilio Conversation Memory"]
   Eval -->|"EMA Case Strength"| Sync["Twilio Sync (Doc + Map)"]
-  Sync <-->|"Single-key scoped token"| Web["apps/web (Next.js Dashboard)"]
+  Sync <-->|"15-min TTL token (opaque docKey)"| Web["apps/web (Next.js Dashboard)"]
   Server -->|"Opt-in debrief"| SMS["Twilio Messaging (SMSChannel)"]
 ```
 
@@ -81,7 +81,9 @@ Safety caps enabled by default: 5-min max call duration, max 5 concurrent calls,
 
 ## Privacy & Disclosures
 * In-character opening line discloses AI-generated voices **and** callback memory (`"say 'forget me' anytime"`).
-* Twilio Sync Map stores only `SHA-256(salt + canonical identity)`, structured scores, and a short `weakest_objection` string — no raw phone numbers, names, or call audio.
+* Twilio Sync Map stores only **keyed HMAC-SHA256** caller hashes (`ECHO_HASH_SALT` server secret), structured scores, and a short `weakest_objection` string — no raw phone numbers, names, or call audio.
+* Twilio Sync browser tokens use a 15-min TTL `SyncGrant({ serviceSid })` minted solely by `apps/server` with opaque UUID `session:{id}` keys (Sync grants scope to the Service, not a single Document key; server proxy is available as post-MVP hardening).
+* `X-Twilio-Signature` validation is enforced on `/status-callback` and `/twiml/voice-sdk` (plus HMAC token auth on ConversationRelay WS setup).
 * SMS debriefs require explicit verbal opt-in inside the `VERDICT_WRAPUP` state.
 
 **Note on Twilio Credits & Local Dev (Devpost Resources):** Free Twilio trials do **not** include ConversationRelay or Agent Connect — redeem the **$25 promo code** to unlock both (+ bonus voice minutes). Develop locally with **ngrok** to avoid idle hosting cost. Because promo codes **expire Jan 25, 2027 at 5:00 PM PT**, the **Feb 4–16 judging window** runs on your funded balance — keep the lower-cost **Voice JS SDK browser button**, usage triggers, and call caps active.

@@ -97,6 +97,11 @@ export interface DifficultyConfig {
   allowEarlyHangup: boolean;
 }
 
+/**
+ * Turn-timing presets reconciled with the <=1.2s response target.
+ * Note: `speechTimeout` is the universal silence threshold across STT providers;
+ * `eotThreshold` and `partialPrompts` only take effect when using Deepgram `flux` STT.
+ */
 export const DIFFICULTY_CONFIG: Record<Difficulty, DifficultyConfig> = {
   practice: {
     eotThreshold: 0.85,
@@ -108,7 +113,7 @@ export const DIFFICULTY_CONFIG: Record<Difficulty, DifficultyConfig> = {
   },
   pressure: {
     eotThreshold: 0.65,
-    speechTimeout: 1200,
+    speechTimeout: 700,
     partialPrompts: true,
     interruptSensitivity: 'medium',
     maxTurns: 6,
@@ -116,7 +121,7 @@ export const DIFFICULTY_CONFIG: Record<Difficulty, DifficultyConfig> = {
   },
   ruthless: {
     eotThreshold: 0.5,
-    speechTimeout: 800,
+    speechTimeout: 600,
     partialPrompts: true,
     interruptSensitivity: 'high',
     maxTurns: 6,

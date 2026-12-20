@@ -1,34 +1,30 @@
 import { NextResponse } from 'next/server';
-import Twilio from 'twilio';
-import { syncSessionDocKey } from '@echospar/shared';
 
+/**
+ * Thin proxy to `apps/server`'s single-authority `/api/sync-token` endpoint.
+ * Falls back cleanly to offline fixture mode when the voice server is unavailable.
+ */
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const sessionId = searchParams.get('sessionId');
+  const serverUrl = (process.env.NEXT_PUBLIC_SERVER_URL ?? 'http://localhost:8000').replace(/\/+$/, '');
 
-  const accountSid = process.env.TWILIO_ACCOUNT_SID;
-  const apiKey = process.env.TWILIO_API_KEY;
-  const apiSecret = process.env.TWILIO_API_SECRET;
-  const syncServiceSid = process.env.TWILIO_SYNC_SERVICE_SID;
-
-  if (!sessionId || !accountSid || !apiKey || !apiSecret || !syncServiceSid) {
-    return NextResponse.json({
-      mode: 'fixture',
-      reason: 'Twilio Sync env vars not configured — running offline fixture mode.',
-    });
+  if (!sessionId) {
+    return NextResponse.json({ mode: 'fixture', reason: 'Missing sessionId' });
   }
 
-  const AccessToken = Twilio.jwt.AccessToken;
-  const SyncGrant = AccessToken.SyncGrant;
-  const token = new AccessToken(accountSid, apiKey, apiSecret, {
-    identity: `viewer-${sessionId}`,
-    ttl: 900,
-  });
-  token.addGrant(new SyncGrant({ serviceSid: syncServiceSid }));
-
-  return NextResponse.json({
-    mode: 'sync',
-    token: token.toJwt(),
-    docKey: syncSessionDocKey(sessionId),
-  });
+  try {
+    const res = await fetch(`${serverUrl}/api/sync-token?sessionId=${encodeURIComponent(sessionId)}`, {
+      cache: 'no-store',
+    });
+    if (!res.ok) {
+      return NextResponse.json({ mode: 'fixture', reason: `Server returned HTTP ${res.status}` });
+    }
+    return NextResponse.json(await res.json());
+  } catch {
+    return NextResponse.json({
+      mode: 'fixture',
+      reason: 'EchoSpar server offline — running fixture mode.',
+    });
+  }
 }
