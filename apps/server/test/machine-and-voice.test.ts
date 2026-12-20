@@ -1,0 +1,157 @@
+import { describe, expect, it, vi } from 'vitest';
+import { createInitialSessionState, type TurnEval } from '@echospar/shared';
+import { InterruptHistoryTracker } from '../src/voice/interrupt';
+import { VoiceSwapBuffer, buildVoiceConfigMessage } from '../src/voice/cr-config';
+import { mintWsToken, verifyWsToken } from '../src/security/wsToken';
+import { callerKeyFromTwilio } from '../src/security/hash';
+import { applyEvalToState, routeFromUtterance } from '../src/state/machine';
+import { finishSession } from '../src/state/finish';
+import { InMemoryCallerStore } from '../src/store/callerStore';
+import { NoopSessionDocWriter } from '../src/store/sessionDoc';
+import { ShadowEvaluatorWorker } from '../src/ai/evaluator';
+import { loadServerConfig } from '../src/config';
+
+describe('EchoSpar server core invariants', () => {
+  it('routes 1-turn Switchboard utterances cleanly and defaults difficulty to pressure', () => {
+    expect(routeFromUtterance('I want to defend my quantum thesis')).toMatchObject({
+      persona: 'curie',
+      difficulty: 'pressure',
+    });
+    expect(routeFromUtterance('Pitching my B2B SaaS startup on ruthless mode')).toMatchObject({
+      persona: 'investor',
+      difficulty: 'ruthless',
+    });
+    expect(routeFromUtterance('Practice debate on ethics and free will')).toMatchObject({
+      persona: 'socrates',
+      difficulty: 'practice',
+    });
+  });
+
+  it('implements race-free replyIndex barge-in history trimming', () => {
+    const tracker = new InterruptHistoryTracker();
+    tracker.beginUserTurn('Here is my pitch.');
+    tracker.handleInterrupt('Enough about your vision');
+    // Normal stream completion after interrupt MUST NOT append stale fullResponse
+    expect(tracker.commitAssistantTurn('Enough about your vision. Why should I invest?', false)).toBe(false);
+    expect(tracker.getHistory()).toEqual([
+      { role: 'user', content: 'Here is my pitch.', status: 'completed' },
+      { role: 'assistant', content: 'Enough about your vision', status: 'incomplete' },
+    ]);
+
+    // Empty/undefined utteranceUntilInterrupt trims only and pushes nothing
+    tracker.beginUserTurn('Wait let me explain.');
+    tracker.handleInterrupt('   ');
+    expect(tracker.getHistory()).toHaveLength(3);
+  });
+
+  it('never includes conversationConfiguration in mid-call config frames', () => {
+    const cfg = loadServerConfig();
+    const msg = buildVoiceConfigMessage(cfg, 'curie', 'pressure');
+    expect(msg.type).toBe('config');
+    expect(msg.language.code).toBe('current');
+    expect(Object.keys(msg)).not.toContain('conversationConfiguration');
+  });
+
+  it('holds opening persona tokens in VoiceSwapBuffer until ack or timeout', () => {
+    const flushed: string[] = [];
+    const buf = new VoiceSwapBuffer((chunks) => flushed.push(...chunks), 500);
+    buf.start();
+    buf.push('Professor ');
+    buf.push('Curie ');
+    expect(flushed).toEqual([]);
+    buf.ack();
+    expect(flushed).toEqual(['Professor ', 'Curie ']);
+    buf.push('here.');
+    expect(flushed).toEqual(['Professor ', 'Curie ', 'here.']);
+  });
+
+  it('signs and verifies HMAC WebSocket tokens and rejects tampering', () => {
+    const token = mintWsToken({ callSid: 'CA123', sessionId: 'S1' }, 'super-secret');
+    expect(verifyWsToken(token, 'super-secret')).toMatchObject({ callSid: 'CA123', sessionId: 'S1' });
+    expect(verifyWsToken(token, 'wrong-secret')).toBeNull();
+    expect(verifyWsToken(`${token}x`, 'super-secret')).toBeNull();
+  });
+
+  it('enforces 3-way idempotent finishSession (never double-sends SMS)', async () => {
+    const callerKey = callerKeyFromTwilio('+447700900123', 'salt');
+    const state = createInitialSessionState({ sessionId: 'S1', callSid: 'CA1', callerKey });
+    state.smsConsent = { granted: true, number: '+447700900123' };
+
+    const sendSms = vi.fn(async () => {});
+    const deps = {
+      callerStore: new InMemoryCallerStore(),
+      sessionDocWriter: new NoopSessionDocWriter(),
+      sendSms,
+    };
+
+    const [r1, r2, r3] = await Promise.all([
+      finishSession(state, 'verdict', deps),
+      finishSession(state, 'ws_close', deps),
+      finishSession(state, 'status_callback', deps),
+    ]);
+
+    const winners = [r1, r2, r3].filter((r) => !r.alreadyFinished);
+    expect(winners).toHaveLength(1);
+    expect(sendSms).toHaveBeenCalledTimes(1);
+    const saved = await deps.callerStore.get(callerKey.hash);
+    expect(saved?.sessions).toHaveLength(1);
+  });
+
+  it('enforces deterministic Ruthless warning rule (never before turn 3, at most once)', () => {
+    const callerKey = callerKeyFromTwilio('client:web-123', 'salt');
+    const state = createInitialSessionState({
+      sessionId: 'S2',
+      callSid: 'CA2',
+      callerKey,
+      difficulty: 'ruthless',
+    });
+
+    const mkEval = (turn: number, warningFlag: boolean, low = false): TurnEval => ({
+      turn_index: turn,
+      scores: {
+        clarity: 50,
+        evidence: low ? 30 : 60,
+        logic: 50,
+        resilience: low ? 30 : 60,
+      },
+      case_strength: 45,
+      weakest_objection: 'Evaded question.',
+      evidence_quote: '...',
+      warning_flag: warningFlag,
+    });
+
+    expect(applyEvalToState(state, mkEval(2, true))).toEqual({
+      issueRuthlessWarning: false,
+      triggerRuthlessHangup: false,
+    });
+    expect(applyEvalToState(state, mkEval(3, true))).toEqual({
+      issueRuthlessWarning: true,
+      triggerRuthlessHangup: false,
+    });
+    expect(applyEvalToState(state, mkEval(4, true))).toEqual({
+      issueRuthlessWarning: false,
+      triggerRuthlessHangup: true,
+    });
+  });
+
+  it('degrades gracefully when Shadow Evaluator emits malformed output', async () => {
+    const worker = new ShadowEvaluatorWorker({
+      name: 'broken',
+      async *streamTurn() {},
+      async evaluate() {
+        return { invalid: true } as unknown as TurnEval;
+      },
+    });
+
+    const seen: Array<{ degraded: boolean; turn: number }> = [];
+    worker.enqueue(
+      'S3',
+      { persona: 'investor', transcript: [], lastCallerTurn: 'big vision', turnIndex: 1, priorWeaknesses: [] },
+      (out) => {
+        seen.push({ degraded: out.degraded, turn: out.evalResult.turn_index });
+      },
+    );
+    await worker.waitForIdle('S3');
+    expect(seen).toEqual([{ degraded: true, turn: 1 }]);
+  });
+});

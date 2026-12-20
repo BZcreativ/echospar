@@ -1,0 +1,23 @@
+{
+  "name": "echospar",
+  "version": "0.1.0",
+  "private": true,
+  "description": "EchoSpar — The world's toughest conversations, one phone call away. Twilio Voice AI Hackathon (Track 2).",
+  "license": "MIT",
+  "type": "module",
+  "packageManager": "pnpm@12.6.0",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "dev:server": "pnpm --filter @echospar/server dev",
+    "dev:web": "pnpm --filter @echospar/web dev",
+    "build": "pnpm --filter @echospar/shared build && pnpm --filter @echospar/server build && pnpm --filter @echospar/web build",
+    "typecheck": "pnpm --filter @echospar/shared typecheck && pnpm --filter @echospar/server typecheck && pnpm --filter @echospar/web typecheck",
+    "test": "pnpm --filter @echospar/shared test && pnpm --filter @echospar/server test",
+    "sim": "pnpm --filter @echospar/server exec tsx ../../scripts/cli-sim.ts",
+    "spike:config": "pnpm --filter @echospar/server exec tsx ../../scripts/spike-cr-config.ts",
+    "spike:sms": "pnpm --filter @echospar/server exec tsx ../../scripts/spike-sms.ts",
+    "spike:webrtc": "pnpm --filter @echospar/server exec tsx ../../scripts/spike-webrtc-cr.ts"
+  }
+}
