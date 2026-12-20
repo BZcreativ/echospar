@@ -12,8 +12,8 @@ Callers dial a live **UK (`+44`)** or **French (`+33`)** phone number — or cli
 
 | Twilio Resource | Role in EchoSpar |
 | :--- | :--- |
-| **Twilio Agent Connect (`2.8.0`)** | Voice & SMS server backbone (`relay-only` Day 1 → Conversation Memory Week 2), battle-tested `handleInterruptMessage()` cancellation, `SMSChannel`. |
-| **ConversationRelay** | Real-time STT/TTS, built-in **ElevenLabs (`-v4`)** voices, mid-call voice switching (`config` via `cr-config.ts`), `eotThreshold` / `partialPrompts` urgency control, caller barge-in (`interrupt`). |
+| **Twilio Agent Connect (`2.8.0`)** | Voice & SMS server backbone (`relay-only` Day 1 → **Conversation Orchestrator + Conversation Memory** Week 2), battle-tested `handleInterruptMessage()` cancellation, `SMSChannel`. |
+| **ConversationRelay** | Real-time STT/TTS, native **Google TTS** (`Journey`/`Neural2` + SSML, optional `Amazon` Polly or `fr-FR` multilingual switching — zero ElevenLabs needed), mid-call voice switching (`config` via `cr-config.ts`), `eotThreshold` / `partialPrompts` urgency control, caller barge-in (`interrupt`). |
 | **Twilio Conversation Memory** | Cross-call narrative continuity (`memoryMode: 'once'` on Voice to stay off the per-turn latency path; `'always'` on SMS for `"REMATCH"`). |
 | **Twilio Sync** | Live `Document` (`session:{callSid}`) powering the Case Strength Meter + persistent `Map` (`echospar:callers`, capped at 5 sessions) replacing Supabase and custom SSE. |
 | **Twilio Programmable Messaging** | Opt-in post-call SMS debrief and inbound `"REMATCH"` continuation on UK/French long codes (no US A2P 10DLC blockers). |
@@ -83,6 +83,8 @@ Safety caps enabled by default: 5-min max call duration, max 5 concurrent calls,
 * In-character opening line discloses AI-generated voices **and** callback memory (`"say 'forget me' anytime"`).
 * Twilio Sync Map stores only `SHA-256(salt + canonical identity)`, structured scores, and a short `weakest_objection` string — no raw phone numbers, names, or call audio.
 * SMS debriefs require explicit verbal opt-in inside the `VERDICT_WRAPUP` state.
+
+**Note on Twilio Credits & Local Dev (Devpost Resources):** Free Twilio trials do **not** include ConversationRelay or Agent Connect — redeem the **$25 promo code** to unlock both (+ bonus voice minutes). Develop locally with **ngrok** to avoid idle hosting cost. Because promo codes **expire Jan 25, 2027 at 5:00 PM PT**, the **Feb 4–16 judging window** runs on your funded balance — keep the lower-cost **Voice JS SDK browser button**, usage triggers, and call caps active.
 
 ## License
 [MIT](LICENSE)

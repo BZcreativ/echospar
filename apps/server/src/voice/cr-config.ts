@@ -12,7 +12,7 @@ export interface VoiceConfigPayload {
   type: 'config';
   language: {
     code: 'current';
-    ttsProvider: 'ElevenLabs' | 'Google';
+    ttsProvider: 'Google' | 'Amazon';
     voice: string;
   };
   session?: {
@@ -70,7 +70,7 @@ export function sendVoiceConfigSwap(
  */
 export function buildRedirectFallbackTwiml(params: {
   wssUrl: string;
-  ttsProvider: 'ElevenLabs' | 'Google';
+  ttsProvider: 'Google' | 'Amazon';
   voice: string;
   language: string;
   wsToken: string;

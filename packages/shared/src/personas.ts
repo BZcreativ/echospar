@@ -14,7 +14,7 @@ export interface PersonaSpec {
   displayName: string;
   domain: string;
   tagline: string;
-  ttsProvider: 'ElevenLabs' | 'Google';
+  ttsProvider: 'Google' | 'Amazon';
   defaultVoice: string;
   ttsLocale: string;
   speakingStyle: 'brisk' | 'measured' | 'interrupting';
@@ -24,9 +24,10 @@ export interface PersonaSpec {
 }
 
 /**
- * Default ConversationRelay ElevenLabs voice IDs (format `<VOICE_ID>-v4`).
- * Override at runtime via VOICE_SWITCHBOARD / VOICE_CURIE / VOICE_SOCRATES / VOICE_INVESTOR.
- * Confirm exact IDs in Twilio Console during [SPIKE-1].
+ * Default native Twilio ConversationRelay Google TTS voices (zero ElevenLabs account needed).
+ * Supports SSML and optional mid-call multilingual switching (e.g. `fr-FR-Journey-*` per Devpost Resources).
+ * Override at runtime via TTS_PROVIDER (Google | Amazon) and VOICE_SWITCHBOARD / VOICE_CURIE /
+ * VOICE_SOCRATES / VOICE_INVESTOR.
  */
 export const PERSONA_SPECS: Record<PersonaId, PersonaSpec> = {
   switchboard: {
@@ -34,8 +35,8 @@ export const PERSONA_SPECS: Record<PersonaId, PersonaSpec> = {
     displayName: 'The Switchboard',
     domain: 'Routing & Disclosure',
     tagline: 'Vintage operator routing callers into the sparring chamber.',
-    ttsProvider: 'ElevenLabs',
-    defaultVoice: 'JBFqnCBsd6RMkjVDRZzb-v4',
+    ttsProvider: 'Google',
+    defaultVoice: 'en-GB-Neural2-B',
     ttsLocale: 'en-GB',
     speakingStyle: 'brisk',
     maxSpokenSentences: 2,
@@ -48,8 +49,8 @@ export const PERSONA_SPECS: Record<PersonaId, PersonaSpec> = {
     displayName: 'Professor Curie',
     domain: 'Academic / STEM Defense',
     tagline: 'Demands concrete mechanisms and plain-English analogies; rejects memorized jargon.',
-    ttsProvider: 'ElevenLabs',
-    defaultVoice: 'EXAVITQu4vr4xnSDxMaL-v4',
+    ttsProvider: 'Google',
+    defaultVoice: 'en-GB-Journey-F',
     ttsLocale: 'en-GB',
     speakingStyle: 'measured',
     maxSpokenSentences: 3,
@@ -62,8 +63,8 @@ export const PERSONA_SPECS: Record<PersonaId, PersonaSpec> = {
     displayName: 'Socrates',
     domain: 'Debate / Critical Thinking',
     tagline: 'Uses short probing questions to expose hidden assumptions and contradictions.',
-    ttsProvider: 'ElevenLabs',
-    defaultVoice: 'onwK4e9ZLuTAKqWW03F9-v4',
+    ttsProvider: 'Google',
+    defaultVoice: 'en-GB-Journey-D',
     ttsLocale: 'en-GB',
     speakingStyle: 'measured',
     maxSpokenSentences: 2,
@@ -76,8 +77,8 @@ export const PERSONA_SPECS: Record<PersonaId, PersonaSpec> = {
     displayName: 'The Investor',
     domain: 'Startup / Pitch Defense',
     tagline: 'Presses hard on unit economics, moat, and customer proof; cuts through vague vision.',
-    ttsProvider: 'ElevenLabs',
-    defaultVoice: 'N2lVS1w4EtoT3dr4eOWO-v4',
+    ttsProvider: 'Google',
+    defaultVoice: 'en-US-Journey-D',
     ttsLocale: 'en-US',
     speakingStyle: 'interrupting',
     maxSpokenSentences: 2,

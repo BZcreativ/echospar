@@ -9,7 +9,7 @@ import type { ServerConfig } from '../config';
 export interface RelayTwimlOptions {
   welcomeGreeting: string;
   welcomeGreetingInterruptible: 'any' | 'speech' | 'none';
-  ttsProvider: 'ElevenLabs' | 'Google';
+  ttsProvider: 'Google' | 'Amazon';
   voice: string;
   language: string;
   speechTimeout: 'auto' | number;

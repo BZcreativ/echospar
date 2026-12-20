@@ -30,7 +30,7 @@ export interface ServerConfig {
   maxCallDurationSeconds: number;
   maxConcurrentCalls: number;
   maxCallsPerCallerHour: number;
-  ttsProvider: 'ElevenLabs' | 'Google';
+  ttsProvider: 'Google' | 'Amazon';
   personaVoices: Record<PersonaId, string>;
   llmProvider: LlmProviderName;
   openaiApiKey: string;
@@ -55,7 +55,7 @@ export function loadServerConfig(): ServerConfig {
     .map((s) => s.trim())
     .filter(Boolean);
 
-  const ttsProvider = process.env.TTS_PROVIDER === 'Google' ? 'Google' : 'ElevenLabs';
+  const ttsProvider = process.env.TTS_PROVIDER === 'Amazon' ? 'Amazon' : 'Google';
   const rawLlm = (process.env.LLM_PROVIDER ?? 'mock').toLowerCase();
   const llmProvider: LlmProviderName =
     rawLlm === 'openai' || rawLlm === 'gemini' ? rawLlm : 'mock';
