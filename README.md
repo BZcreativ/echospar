@@ -1,3 +1,5 @@
+🇬🇧 **English** | 🇫🇷 [Français](README.fr.md)
+
 # EchoSpar
 
 **The world's toughest conversations, one phone call away.**
