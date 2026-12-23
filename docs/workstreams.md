@@ -4,11 +4,11 @@ We are 3 engineers working in parallel off frozen `packages/shared` contracts. R
 
 ## Lanes
 
-| Lane | Owns | Mocks / Works Offline Using | Key Deliverables |
-| :--- | :--- | :--- | :--- |
-| **E1 — Voice & TAC Platform** | `apps/server/src/{voice,state,security,messaging}/`, `apps/server/src/index.ts`, `scripts/spike-*.ts` | `LLM_PROVIDER=mock`, `InMemoryCallerStore`, `NoopSessionDocWriter` | TwiML schema builder, TAC `2.8.0` server, `cr-config.ts` L1/L2 swap, `interrupt.ts`, `silence.ts`, 3-way idempotent finish, HMAC WS token, UK/FR SMS, `[SPIKE-1..3]` |
-| **E2 — AI, Personas, Memory & Evaluator** | `apps/server/src/{ai,store}/`, `scripts/cli-sim.ts` | `pnpm sim -- --demo` (zero Twilio cost), `InMemoryCallerStore` | 4 persona prompts + Switchboard router tuning, `openai`/`gemini` streaming adapters, `ShadowEvaluatorWorker` Zod/clamp/degrade, Conversation Memory wiring, `"forget me"` flow |
-| **E3 — Web, Sync, Voice SDK & Demo** | `apps/web/**`, `README.md`, `docs/architecture.md` | Built-in fixture mode in `apps/web/lib/syncClient.ts` | Landing page + UK/FR dial instructions, live `CaseStrengthMeter`, `ScoreBreakdown`, `SessionHistory`, scoped `/api/sync-token`, Voice JS SDK `CallButton`, <3-min YouTube demo |
+| Lane | Owner | Owns | Mocks / Works Offline Using | Key Deliverables |
+| :--- | :--- | :--- | :--- | :--- |
+| **E1 — Voice & TAC Platform** | **`@Samcr97`** | `apps/server/src/{voice,state,security,messaging}/`, `apps/server/src/index.ts`, `apps/server/{Dockerfile,fly.toml}`, `scripts/spike-*.ts` | `LLM_PROVIDER=mock`, `InMemoryCallerStore`, `NoopSessionDocWriter`, `ngrok` for local live testing | Silence nudge + WS replayer, L2 `<Redirect>` fallback, Account A `[SPIKE-1..2]`, Fly.io deploy (`lhr`), `[SPIKE-3]` + 10 blind stress calls & p95 latency |
+| **E2 — AI, Personas, Memory & Evaluator** | **`@BZcreativ`** | `apps/server/src/{ai,store}/`, `scripts/cli-sim.ts` | `pnpm sim -- --demo` / `--interactive` (zero Twilio cost), `InMemoryCallerStore` | 40-turn `gemini-2.5-flash` EN/FR prompt calibration, Shadow Evaluator STT-noise suite + `SAFE_MODE`, Account B Conversation Orchestrator + Memory + `"forget me"`, live `TwilioSyncCallerStore` Zero-PII verification |
+| **E3 — Web, Sync, Voice SDK & Demo** | *Unassigned (3rd collaborator)* | `apps/web/**`, `README.md`, `README.fr.md`, `docs/architecture.md` | Built-in fixture mode in `apps/web/lib/syncClient.ts` | Landing + `/live` polish & sparkline, live Sync Map history lookup, Vercel deploy, `CallButton` E2E UX, Bilingual Marie Curie YouTube demo (≤2:35) & Devpost submit |
 
 ## Conflict-Avoidance Rules
 
