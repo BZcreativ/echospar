@@ -187,7 +187,7 @@ describe('EchoSpar server core invariants', () => {
     const opts = buildConversationRelayOptions(cfg, 'switchboard', 'pressure');
     expect(opts.ttsProvider).toBe('Google');
     expect(opts.speechTimeout).toBe(700);
-    expect(opts.events).toBe('config-updated');
+    expect(opts.events).toBe('speaker-events config-updated');
     expect(Object.keys(opts)).not.toContain('turnDetection');
   });
 

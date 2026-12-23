@@ -41,6 +41,12 @@ export class InterruptHistoryTracker {
     this.replyIndex = undefined;
   }
 
+  /** Adds a line the agent says unprompted; a barge-in on it trims that line only. */
+  addAgentLine(text: string): void {
+    this.replyIndex = this.history.length;
+    this.history.push({ role: 'assistant', content: text, status: 'completed' });
+  }
+
   getHistory(): ChatTurn[] {
     return [...this.history];
   }

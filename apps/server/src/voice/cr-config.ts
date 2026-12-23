@@ -151,12 +151,17 @@ export function buildRedirectFallbackTwiml(params: {
  * No reply waits on the ack: Twilio applies a new voice to the next text it receives, and
  * text sent earlier keeps the old voice.
  */
-export function watchConfigFrames(
+export function watchRelayFrames(
   ws: WebSocket | null,
-  handlers: { onConfigUpdated: () => void; onError: (description: string) => void },
+  handlers: {
+    onConfigUpdated: () => void;
+    onAgentSpeaking: (on: boolean) => void;
+    onCallerSpeaking: (on: boolean) => void;
+    onError: (description: string) => void;
+  },
 ): void {
   ws?.on('message', (data) => {
-    let frame: { type?: string; name?: string; description?: string };
+    let frame: { type?: string; name?: string; value?: unknown; description?: string };
     try {
       frame = JSON.parse(data.toString()) as typeof frame;
     } catch {
@@ -164,6 +169,10 @@ export function watchConfigFrames(
     }
     if (frame.type === 'info' && frame.name === 'configUpdated') {
       handlers.onConfigUpdated();
+    } else if (frame.type === 'info' && frame.name === 'agentSpeaking') {
+      handlers.onAgentSpeaking(frame.value === 'on');
+    } else if (frame.type === 'info' && frame.name === 'clientSpeaking') {
+      handlers.onCallerSpeaking(frame.value === 'on');
     } else if (frame.type === 'error') {
       handlers.onError(frame.description ?? 'unknown ConversationRelay error');
     }
