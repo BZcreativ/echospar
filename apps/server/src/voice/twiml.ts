@@ -84,10 +84,11 @@ export function buildConversationRelayOptions(
     interruptible: 'speech',
     interruptSensitivity: diff.interruptSensitivity,
     ignoreBackchannel: true,
+    events: 'speaker-events',
   };
 
   if (config.crMidcallVoiceSwitch) {
-    opts.events = 'config-updated';
+    opts.events = 'speaker-events config-updated';
     // ConversationRelay refuses a mid-call switch to a language it was not given at call start
     const locales = new Map<string, string>();
     for (const id of Object.keys(PERSONA_SPECS) as PersonaId[]) {
