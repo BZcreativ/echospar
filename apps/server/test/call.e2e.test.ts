@@ -1,4 +1,5 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { SilenceWatchdog } from '../src/voice/silence';
 import { FR_NUMBER, LocalServer, UK_NUMBER, until, wait, type FakeCall, type Frame } from './support/fakeTwilio';
 
 const controlFrames = (call: FakeCall): Frame[] => call.frames.filter((f) => f.type !== 'text');
@@ -134,5 +135,66 @@ describe('a phone call, from the first webhook to hang-up', () => {
   it('frees the line once callers hang up', async () => {
     await wait(300);
     expect((await server.getJson('/health')).activeCalls).toBe(0);
+  });
+});
+
+describe('a caller who goes quiet', () => {
+  let server: LocalServer;
+
+  beforeAll(async () => {
+    server = await LocalServer.start({ SILENCE_TIMEOUT_SECONDS: '1' });
+  }, 30_000);
+  afterAll(async () => {
+    await server?.stop();
+  });
+
+  const speaking = (call: FakeCall, name: 'agentSpeaking' | 'clientSpeaking', value: 'on' | 'off') =>
+    call.send({ type: 'info', name, value });
+
+  it('is prompted once, then the call ends', { timeout: 25_000 }, async () => {
+    const call = await server.call();
+    await call.sayAndHear('I want to defend my quantum thesis', 2);
+    speaking(call, 'agentSpeaking', 'off');
+    await until(() => call.utterances().length >= 3, 'the nudge');
+    expect(call.utterances()[2]).toContain('Silence is not evidence');
+    speaking(call, 'agentSpeaking', 'off');
+    await until(() => call.utterances().length >= 4, 'the goodbye');
+    expect(call.utterances()[3]).toContain('free the line');
+    await until(() => call.frames.at(-1)?.type === 'end', 'the server to hang up', 12_000);
+    call.hangUp();
+  });
+
+  it('is not interrupted during a long answer, and gets a fresh prompt after replying', async () => {
+    const call = await server.call();
+    await call.sayAndHear('I want to defend my quantum thesis', 2);
+    speaking(call, 'agentSpeaking', 'off');
+    speaking(call, 'clientSpeaking', 'on');
+    await wait(2500);
+    expect(call.utterances()).toHaveLength(2);
+    speaking(call, 'clientSpeaking', 'off');
+    await until(() => call.utterances().length >= 3, 'the nudge');
+    await call.sayAndHear('It relies on surface codes');
+    speaking(call, 'agentSpeaking', 'off');
+    await until(() => call.utterances().length >= 5, 'a second nudge, not a goodbye');
+    expect(call.utterances()[4]).toContain('Silence is not evidence');
+    call.hangUp();
+  });
+
+  it('is hung up on when they never speak at all', { timeout: 30_000 }, async () => {
+    const call = await server.call();
+    await until(() => server.logs().includes(`[Silence:${call.callSid}] caller never spoke`), 'the hang-up', 25_000);
+    call.hangUp();
+  });
+
+  it('waits for the estimated end of speech when Twilio sends no speaker events', () => {
+    vi.useFakeTimers();
+    const onSilence = vi.fn();
+    const watchdog = new SilenceWatchdog(onSilence, 8000);
+    watchdog.startWaiting(9000);
+    vi.advanceTimersByTime(16_900);
+    expect(onSilence).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(200);
+    expect(onSilence).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
   });
 });
