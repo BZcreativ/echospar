@@ -93,25 +93,30 @@ export function sendVoiceConfigSwap(
   return true;
 }
 
+export interface SpeakerChoice {
+  persona: PersonaId;
+  language: CallLanguage;
+}
+
 /**
- * Switches both spoken/transcribed language (when changed) AND persona voice mid-call.
+ * Switches the locale (when it changes, including en-GB to en-US) AND the persona voice mid-call.
  */
 export function sendLanguageAndVoiceSwap(
   ws: WebSocket | null,
   config: ServerConfig,
-  persona: PersonaId,
   difficulty: Difficulty,
-  targetLanguage: CallLanguage,
-  previousLanguage: CallLanguage,
+  previous: SpeakerChoice,
+  next: SpeakerChoice,
 ): boolean {
   if (!config.crMidcallVoiceSwitch || !ws || ws.readyState !== ws.OPEN) {
     return false;
   }
-  if (targetLanguage !== previousLanguage) {
-    const langMsg = buildLanguageSwitchMessage(targetLanguage, persona);
-    ws.send(JSON.stringify(langMsg));
+  const previousLocale = resolveVoiceForLanguage(config, previous.persona, previous.language).locale;
+  const nextLocale = resolveVoiceForLanguage(config, next.persona, next.language).locale;
+  if (nextLocale !== previousLocale) {
+    ws.send(JSON.stringify(buildLanguageSwitchMessage(next.language, next.persona)));
   }
-  return sendVoiceConfigSwap(ws, config, persona, difficulty, targetLanguage);
+  return sendVoiceConfigSwap(ws, config, next.persona, difficulty, next.language);
 }
 
 /**
@@ -142,63 +147,25 @@ export function buildRedirectFallbackTwiml(params: {
 }
 
 /**
- * Holds the persona's opening LLM tokens until either `config-updated` ack arrives
- * or `timeoutMs` elapses (default 400ms), preventing the Switchboard voice from
- * speaking the persona's first sentence.
+ * TAC drops ConversationRelay's `info` and `error` frames, so watch the raw socket for them.
+ * No reply waits on the ack: Twilio applies a new voice to the next text it receives, and
+ * text sent earlier keeps the old voice.
  */
-export class VoiceSwapBuffer {
-  private readonly chunks: string[] = [];
-  private acked = false;
-  private timer: NodeJS.Timeout | undefined;
-  private readonly flushFn: (chunks: string[], reason: 'ack' | 'timeout') => void;
-
-  constructor(
-    flushFn: (chunks: string[], reason: 'ack' | 'timeout') => void,
-    private readonly timeoutMs = 400,
-  ) {
-    this.flushFn = flushFn;
-  }
-
-  start(): void {
-    if (this.acked || this.timer) return;
-    this.timer = setTimeout(() => this.release('timeout'), this.timeoutMs);
-    this.timer.unref();
-  }
-
-  push(token: string): void {
-    if (this.acked) {
-      this.flushFn([token], 'ack');
+export function watchConfigFrames(
+  ws: WebSocket | null,
+  handlers: { onConfigUpdated: () => void; onError: (description: string) => void },
+): void {
+  ws?.on('message', (data) => {
+    let frame: { type?: string; name?: string; description?: string };
+    try {
+      frame = JSON.parse(data.toString()) as typeof frame;
+    } catch {
       return;
     }
-    this.chunks.push(token);
-  }
-
-  ack(): void {
-    this.release('ack');
-  }
-
-  isReleased(): boolean {
-    return this.acked;
-  }
-
-  cancel(): void {
-    if (this.timer) {
-      clearTimeout(this.timer);
-      this.timer = undefined;
+    if (frame.type === 'info' && frame.name === 'configUpdated') {
+      handlers.onConfigUpdated();
+    } else if (frame.type === 'error') {
+      handlers.onError(frame.description ?? 'unknown ConversationRelay error');
     }
-    this.chunks.length = 0;
-  }
-
-  private release(reason: 'ack' | 'timeout'): void {
-    if (this.acked) return;
-    this.acked = true;
-    if (this.timer) {
-      clearTimeout(this.timer);
-      this.timer = undefined;
-    }
-    if (this.chunks.length > 0) {
-      const pending = this.chunks.splice(0, this.chunks.length);
-      this.flushFn(pending, reason);
-    }
-  }
+  });
 }

@@ -9,6 +9,7 @@ import {
   TACServer,
   VoiceChannel,
   createLogger,
+  type ConversationId,
 } from 'twilio-agent-connect';
 import {
   CallStateEnum,
@@ -32,9 +33,10 @@ import { resolveWebhookUrl, verifyTwilioWebhookSignature } from './security/sign
 import { mintWsToken, verifyWsToken } from './security/wsToken';
 import { CallLimiter } from './security/limits';
 import { buildConversationRelayOptions, detectInitialLanguage } from './voice/twiml';
-import { VoiceSwapBuffer, sendLanguageAndVoiceSwap } from './voice/cr-config';
+import { sendLanguageAndVoiceSwap, watchConfigFrames } from './voice/cr-config';
 import { InterruptHistoryTracker } from './voice/interrupt';
 import { SilenceWatchdog } from './voice/silence';
+import { estimateSpeechMs } from './voice/speech';
 import {
   applyEvalToState,
   detectLanguageSwitchRequest,
@@ -55,6 +57,12 @@ interface LiveCallContext {
   caseStrength: CaseStrengthPoint[];
   maxDurationTimer: NodeJS.Timeout;
   rawPhone?: string;
+  /** Set by the evaluator, which can answer after the reply; spoken at the next safe point. */
+  warningDue: boolean;
+  hangupDue: boolean;
+  consentRepeated: boolean;
+  /** Pending hang-up: the goodbye is being spoken and further speech is ignored. */
+  hangupTimer?: NodeJS.Timeout;
 }
 
 interface PendingSetupInfo {
@@ -111,6 +119,55 @@ async function terminateCall(callSid: string, conversationId?: string): Promise<
   }
 }
 
+/**
+ * Sends a fixed line. Unlike `sendStreamingResponse`, `sendResponse` leaves TAC's stream task
+ * open, so a barge-in still cancels the LLM reply streamed after it in the same turn.
+ */
+async function speak(conversationId: ConversationId, text: string): Promise<void> {
+  await voiceChannel.sendResponse(conversationId, text);
+}
+
+/** Says goodbye, then finishes and hangs up once Twilio has had time to speak it. */
+async function sayGoodbye(ctx: LiveCallContext, conversationId: ConversationId, text: string): Promise<void> {
+  ctx.silence.cancel();
+  ctx.hangupTimer = setTimeout(() => {
+    const { callSid } = ctx.state;
+    void finishSession(ctx.state, 'verdict', finishDeps)
+      .catch((err) => console.warn(`[sayGoodbye:${callSid}] finish failed:`, err))
+      .then(() => terminateCall(callSid, conversationId));
+  }, estimateSpeechMs(text));
+  await speak(conversationId, text);
+}
+
+async function warnCaller(ctx: LiveCallContext, conversationId: ConversationId): Promise<void> {
+  ctx.warningDue = false;
+  // Counted from when the caller hears it, so they always get one more answer
+  ctx.state.warningTurn = ctx.state.turnIndex;
+  await speak(
+    conversationId,
+    ctx.state.language === 'fr'
+      ? 'Dernier avertissement : donnez-moi une preuve concrète, ou je raccroche.'
+      : 'Final warning: give me concrete proof, or this call is over.',
+  );
+}
+
+async function hangUpOnCaller(ctx: LiveCallContext, conversationId: ConversationId): Promise<void> {
+  transitionState(ctx.state, CallStateEnum.VERDICT_WRAPUP);
+  await sayGoodbye(
+    ctx,
+    conversationId,
+    ctx.state.language === 'fr'
+      ? 'Je vous avais prévenu d’apporter des preuves concrètes. La ligne est fermée.'
+      : 'I warned you to bring concrete proof. This line is closed—come back when you have evidence.',
+  );
+}
+
+function smsQuestion(language: CallLanguage): string {
+  return language === 'fr'
+    ? 'Voulez-vous recevoir votre score sur 4 dimensions par SMS ? Dites oui ou non.'
+    : 'Want your 4-dimension scorecard texted to you? Say yes or no.';
+}
+
 const tacConfig = TACConfig.fromEnv();
 const tac = await TAC.create({ config: tacConfig });
 
@@ -138,6 +195,7 @@ const finishDeps = {
     const ctx = liveCalls.get(sessionId);
     if (ctx) {
       clearTimeout(ctx.maxDurationTimer);
+      clearTimeout(ctx.hangupTimer);
       ctx.silence.cancel();
       callSidToSessionId.delete(ctx.state.callSid);
       pairingCodeToSessionId.delete(ctx.state.pairingCode);
@@ -304,8 +362,18 @@ tac.onMessageReady(async ({ conversationId, message, memory, session, channel, a
       caseStrength: [],
       maxDurationTimer,
       rawPhone: setupInfo?.rawPhone,
+      warningDue: false,
+      hangupDue: false,
+      consentRepeated: false,
     };
     liveCalls.set(convId, ctx);
+    watchConfigFrames(voiceChannel.getWebsocket(conversationId), {
+      onConfigUpdated: () => {
+        state.voiceSwapAcked = true;
+        console.log(`[ConversationRelay:${convId}] voice change confirmed`);
+      },
+      onError: (description) => console.warn(`[ConversationRelay:${convId}] ${description}`),
+    });
     callSidToSessionId.set(callSid, convId);
     pairingCodeToSessionId.set(state.pairingCode, convId);
 
@@ -320,22 +388,18 @@ tac.onMessageReady(async ({ conversationId, message, memory, session, channel, a
     });
   }
 
+  if (ctx.hangupTimer) return;
   ctx.silence.cancel();
 
   if (isForgetMeRequest(message)) {
     ctx.state.forgetRequested = true;
+    ctx.state.priorWeakness = undefined;
     await callerStore.forget(ctx.state.callerKey.hash);
     const reply =
       ctx.state.language === 'fr'
         ? 'C’est compris. J’ai effacé votre historique EchoSpar et je ne conserverai aucune note de cet appel.'
         : 'Understood. I have wiped your EchoSpar history and will not save notes from this call.';
-    await voiceChannel.sendStreamingResponse(
-      conversationId,
-      (async function* () {
-        yield reply;
-      })(),
-      abortSignal !== undefined ? { signal: abortSignal } : undefined,
-    );
+    await speak(conversationId, reply);
     return;
   }
 
@@ -344,6 +408,7 @@ tac.onMessageReady(async ({ conversationId, message, memory, session, channel, a
     const decision = routeFromUtterance(message, ctx.state.difficulty);
     const requestedLang = detectLanguageSwitchRequest(message);
     const prevLang = ctx.state.language;
+    const prevPersona = ctx.state.persona;
     const nextLang: CallLanguage = requestedLang ?? prevLang;
 
     ctx.state.persona = decision.persona;
@@ -358,22 +423,15 @@ tac.onMessageReady(async ({ conversationId, message, memory, session, channel, a
         ? `Je vous transfère vers ${personaName}.`
         : `Patching you through to ${personaName}.`;
 
-    await voiceChannel.sendStreamingResponse(
-      conversationId,
-      (async function* () {
-        yield handoffText;
-      })(),
-      abortSignal !== undefined ? { signal: abortSignal } : undefined,
-    );
+    await speak(conversationId, handoffText);
 
     const ws = voiceChannel.getWebsocket(conversationId);
     const swapped = sendLanguageAndVoiceSwap(
       ws,
       config,
-      decision.persona,
       decision.difficulty,
-      nextLang,
-      prevLang,
+      { persona: prevPersona, language: prevLang },
+      { persona: decision.persona, language: nextLang },
     );
     ctx.state.voiceSwapAcked = !swapped;
 
@@ -388,29 +446,18 @@ tac.onMessageReady(async ({ conversationId, message, memory, session, channel, a
       session,
     });
 
-    const swapBuffer = new VoiceSwapBuffer((chunks) => {
-      void voiceChannel.sendStreamingResponse(
-        conversationId,
-        (async function* () {
-          for (const c of chunks) yield c;
-        })(),
-        abortSignal !== undefined ? { signal: abortSignal } : undefined,
-      );
-    }, 400);
-    swapBuffer.start();
-
     ctx.history.beginUserTurn(message);
-    let openerText = '';
-    for await (const token of llm.streamTurn({
-      persona: ctx.state.persona,
-      systemPrompt: openerPrompt,
-      history: ctx.history.getHistory(),
-      maxSentences: PERSONA_SPECS[ctx.state.persona].maxSpokenSentences,
-      signal: abortSignal ?? new AbortController().signal,
-    })) {
-      openerText += token;
-      swapBuffer.push(token);
-    }
+    const openerText = await voiceChannel.sendStreamingResponse(
+      conversationId,
+      llm.streamTurn({
+        persona: ctx.state.persona,
+        systemPrompt: openerPrompt,
+        history: ctx.history.getHistory(),
+        maxSentences: PERSONA_SPECS[ctx.state.persona].maxSpokenSentences,
+        signal: abortSignal ?? new AbortController().signal,
+      }),
+      abortSignal !== undefined ? { signal: abortSignal } : undefined,
+    );
     ctx.history.commitAssistantTurn(openerText, Boolean(abortSignal?.aborted));
     await sessionDocWriter.patch(
       convId,
@@ -448,16 +495,18 @@ tac.onMessageReady(async ({ conversationId, message, memory, session, channel, a
           : consent.granted
             ? 'Your EchoSpar scorecard is on its way by text. Call back anytime for your rematch.'
             : 'No text sent. Your scorecard is waiting on the live dashboard. Call back anytime.';
-      await voiceChannel.sendStreamingResponse(
+      await sayGoodbye(ctx, conversationId, reply);
+    } else if (ctx.consentRepeated) {
+      await sayGoodbye(
+        ctx,
         conversationId,
-        (async function* () {
-          yield reply;
-        })(),
-        abortSignal !== undefined ? { signal: abortSignal } : undefined,
+        ctx.state.language === 'fr'
+          ? 'Je n’envoie rien. Votre score est prêt sur le tableau de bord. À bientôt.'
+          : 'I will not send anything. Your scorecard is waiting on the live dashboard. Goodbye.',
       );
-      const callSid = ctx.state.callSid;
-      await finishSession(ctx.state, 'verdict', finishDeps);
-      await terminateCall(callSid, convId);
+    } else {
+      ctx.consentRepeated = true;
+      await speak(conversationId, smsQuestion(ctx.state.language));
     }
     return;
   }
@@ -468,7 +517,13 @@ tac.onMessageReady(async ({ conversationId, message, memory, session, channel, a
     const prevLang = ctx.state.language;
     ctx.state.language = requestedLang;
     const ws = voiceChannel.getWebsocket(conversationId);
-    sendLanguageAndVoiceSwap(ws, config, ctx.state.persona, ctx.state.difficulty, requestedLang, prevLang);
+    sendLanguageAndVoiceSwap(
+      ws,
+      config,
+      ctx.state.difficulty,
+      { persona: ctx.state.persona, language: prevLang },
+      { persona: ctx.state.persona, language: requestedLang },
+    );
     await sessionDocWriter.setActivePointer({
       sessionId: ctx.state.sessionId,
       pairingCode: ctx.state.pairingCode,
@@ -476,6 +531,12 @@ tac.onMessageReady(async ({ conversationId, message, memory, session, channel, a
       language: ctx.state.language,
       updatedAt: new Date().toISOString(),
     });
+  }
+
+  // The evaluator may have ruled on the previous turn after its reply was sent
+  if (ctx.hangupDue) {
+    await hangUpOnCaller(ctx, conversationId);
+    return;
   }
 
   // Stage 3: Active sparring turn
@@ -492,8 +553,9 @@ tac.onMessageReady(async ({ conversationId, message, memory, session, channel, a
     session,
   });
 
+  if (ctx.warningDue) await warnCaller(ctx, conversationId);
+
   // Fire-and-forget Shadow Evaluator (cap=1 per session, never blocks voice)
-  let pendingRuthlessHangup = false;
   evaluator.enqueue(
     convId,
     {
@@ -517,10 +579,8 @@ tac.onMessageReady(async ({ conversationId, message, memory, session, channel, a
           smoothed,
           at: new Date().toISOString(),
         });
-        if (outcome.triggerRuthlessHangup) {
-          pendingRuthlessHangup = true;
-          transitionState(ctx.state, CallStateEnum.VERDICT_WRAPUP);
-        }
+        if (outcome.issueRuthlessWarning) ctx.warningDue = true;
+        if (outcome.triggerRuthlessHangup) ctx.hangupDue = true;
       }
       await sessionDocWriter.patch(
         convId,
@@ -551,38 +611,23 @@ tac.onMessageReady(async ({ conversationId, message, memory, session, channel, a
     throw err;
   }
 
-  if (pendingRuthlessHangup) {
-    const callSid = ctx.state.callSid;
-    const bye =
-      ctx.state.language === 'fr'
-        ? 'Je vous avais prévenu d’apporter des preuves concrètes. La ligne est fermée.'
-        : 'I warned you to bring concrete proof. This line is closed—come back when you have evidence.';
-    await voiceChannel.sendStreamingResponse(
-      conversationId,
-      (async function* () {
-        yield bye;
-      })(),
-      abortSignal !== undefined ? { signal: abortSignal } : undefined,
-    );
-    await finishSession(ctx.state, 'verdict', finishDeps);
-    await terminateCall(callSid, convId);
-    return;
+  // After a barge-in the caller is talking: leave the ruling for their next turn
+  if (!signal.aborted) {
+    if (ctx.hangupDue) {
+      await hangUpOnCaller(ctx, conversationId);
+      return;
+    }
+    if (ctx.warningDue) await warnCaller(ctx, conversationId);
   }
 
   const maxTurns = DIFFICULTY_CONFIG[ctx.state.difficulty].maxTurns;
   if (ctx.state.turnIndex >= maxTurns || isEndRequest(message)) {
     transitionState(ctx.state, CallStateEnum.VERDICT_WRAPUP);
-    const wrap =
-      ctx.state.language === 'fr'
-        ? 'Le temps est écoulé. Voulez-vous recevoir votre score sur 4 dimensions par SMS ? Dites oui ou non.'
-        : 'Time is up. Want your 4-dimension scorecard texted to you? Say yes or no.';
-    await voiceChannel.sendStreamingResponse(
-      conversationId,
-      (async function* () {
-        yield wrap;
-      })(),
-      abortSignal !== undefined ? { signal: abortSignal } : undefined,
-    );
+    // After a barge-in the question would be talked over; the caller's next turn prompts it
+    if (!signal.aborted) {
+      const timeUp = ctx.state.language === 'fr' ? 'Le temps est écoulé.' : 'Time is up.';
+      await speak(conversationId, `${timeUp} ${smsQuestion(ctx.state.language)}`);
+    }
   }
   ctx.silence.arm();
 });
