@@ -1,7 +1,19 @@
 import { config as loadDotenv } from 'dotenv';
-import { PERSONA_SPECS, type PersonaId } from '@echospar/shared';
+import type { PersonaId } from '@echospar/shared';
 
 loadDotenv({ path: new URL('../../../.env', import.meta.url) });
+
+/**
+ * Voices from Twilio's current Google list
+ * (https://www.twilio.com/docs/voice/twiml/say/text-speech). The Journey and Neural2-B names in
+ * `packages/shared` are not on it, and that package is frozen, so the working defaults live here.
+ */
+const DEFAULT_VOICES: Record<PersonaId, { en: string; fr: string }> = {
+  switchboard: { en: 'en-GB-Neural2-O', fr: 'fr-FR-Neural2-G' },
+  curie: { en: 'en-GB-Chirp3-HD-Kore', fr: 'fr-FR-Chirp3-HD-Kore' },
+  socrates: { en: 'en-GB-Chirp3-HD-Charon', fr: 'fr-FR-Chirp3-HD-Charon' },
+  investor: { en: 'en-US-Chirp3-HD-Fenrir', fr: 'fr-FR-Chirp3-HD-Fenrir' },
+};
 
 export type LlmProviderName = 'mock' | 'openai' | 'gemini';
 export type TacMode = 'relay-only' | 'memory';
@@ -87,16 +99,16 @@ export function loadServerConfig(): ServerConfig {
     maxCallsPerCallerHour: parsePositiveInt(process.env.MAX_CALLS_PER_CALLER_HOUR, 10),
     ttsProvider,
     personaVoices: {
-      switchboard: process.env.VOICE_SWITCHBOARD || PERSONA_SPECS.switchboard.defaultVoice,
-      curie: process.env.VOICE_CURIE || PERSONA_SPECS.curie.defaultVoice,
-      socrates: process.env.VOICE_SOCRATES || PERSONA_SPECS.socrates.defaultVoice,
-      investor: process.env.VOICE_INVESTOR || PERSONA_SPECS.investor.defaultVoice,
+      switchboard: process.env.VOICE_SWITCHBOARD || DEFAULT_VOICES.switchboard.en,
+      curie: process.env.VOICE_CURIE || DEFAULT_VOICES.curie.en,
+      socrates: process.env.VOICE_SOCRATES || DEFAULT_VOICES.socrates.en,
+      investor: process.env.VOICE_INVESTOR || DEFAULT_VOICES.investor.en,
     },
     personaFrVoices: {
-      switchboard: process.env.VOICE_FR_SWITCHBOARD || PERSONA_SPECS.switchboard.frVoice,
-      curie: process.env.VOICE_FR_CURIE || PERSONA_SPECS.curie.frVoice,
-      socrates: process.env.VOICE_FR_SOCRATES || PERSONA_SPECS.socrates.frVoice,
-      investor: process.env.VOICE_FR_INVESTOR || PERSONA_SPECS.investor.frVoice,
+      switchboard: process.env.VOICE_FR_SWITCHBOARD || DEFAULT_VOICES.switchboard.fr,
+      curie: process.env.VOICE_FR_CURIE || DEFAULT_VOICES.curie.fr,
+      socrates: process.env.VOICE_FR_SOCRATES || DEFAULT_VOICES.socrates.fr,
+      investor: process.env.VOICE_FR_INVESTOR || DEFAULT_VOICES.investor.fr,
     },
     llmProvider,
     openaiApiKey: process.env.OPENAI_API_KEY ?? '',

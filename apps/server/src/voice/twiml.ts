@@ -26,6 +26,7 @@ export interface RelayTwimlOptions {
   ignoreBackchannel: boolean;
   events?: string;
   intelligenceService?: string;
+  languages?: Array<{ code: string; ttsProvider: 'Google' | 'Amazon'; voice: string }>;
 }
 
 /**
@@ -87,6 +88,21 @@ export function buildConversationRelayOptions(
 
   if (config.crMidcallVoiceSwitch) {
     opts.events = 'config-updated';
+    // ConversationRelay refuses a mid-call switch to a language it was not given at call start
+    const locales = new Map<string, string>();
+    for (const id of Object.keys(PERSONA_SPECS) as PersonaId[]) {
+      for (const lang of ['en', 'fr'] as const) {
+        const choice = resolveVoiceForLanguage(config, id, lang);
+        if (choice.locale !== voiceChoice.locale && !locales.has(choice.locale)) {
+          locales.set(choice.locale, choice.voice);
+        }
+      }
+    }
+    opts.languages = [...locales].map(([code, voice]) => ({
+      code,
+      ttsProvider: config.ttsProvider,
+      voice,
+    }));
   }
 
   if (config.ciEnabled && config.twilioIntelligenceServiceSid) {
