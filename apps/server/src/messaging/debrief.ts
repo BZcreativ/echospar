@@ -15,6 +15,7 @@ const VERDICT_LABELS_FR: Record<Verdict, string> = {
 export function formatSmsDebrief(
   summary: CallerSessionSummary,
   language: CallLanguage = 'en',
+  canReply = false,
 ): string {
   const persona = PERSONA_SPECS[summary.persona].displayName;
   const { clarity, evidence, logic, resilience } = summary.scores;
@@ -25,7 +26,7 @@ export function formatSmsDebrief(
       `Débrief EchoSpar (${persona}) : ${verdict} (${summary.caseStrength}/100)`,
       `Clarté ${clarity} | Preuves ${evidence} | Logique ${logic} | Résilience ${resilience}`,
       `Point faible : ${summary.weakest_objection}`,
-      'Répondez REMATCH pour préparer votre revanche.',
+      canReply ? 'Répondez REMATCH pour préparer votre revanche.' : 'Rappelez pour votre revanche.',
     ].join('\n');
   }
 
@@ -34,6 +35,6 @@ export function formatSmsDebrief(
     `EchoSpar Debrief (${persona}): ${verdict} (${summary.caseStrength}/100)`,
     `Clarity ${clarity} | Evidence ${evidence} | Logic ${logic} | Resilience ${resilience}`,
     `Weakest point: ${summary.weakest_objection}`,
-    'Reply REMATCH to sharpen your defense.',
+    canReply ? 'Reply REMATCH to sharpen your defense.' : 'Call back for your rematch.',
   ].join('\n');
 }

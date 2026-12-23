@@ -81,7 +81,15 @@ export function isEndRequest(utterance: string): boolean {
   );
 }
 
-export function parseSmsConsent(utterance: string, fallbackE164?: string): {
+/** Turns a spoken number into E.164, reading a national number as one of the call language's country. */
+function toE164(digits: string, language: CallLanguage): string {
+  if (digits.startsWith('+')) return digits;
+  if (digits.startsWith('00')) return `+${digits.slice(2)}`;
+  if (digits.startsWith('0')) return `${language === 'fr' ? '+33' : '+44'}${digits.slice(1)}`;
+  return `+${digits}`;
+}
+
+export function parseSmsConsent(utterance: string, fallbackE164?: string, language: CallLanguage = 'en'): {
   decided: boolean;
   granted: boolean;
   number?: string;
@@ -90,12 +98,12 @@ export function parseSmsConsent(utterance: string, fallbackE164?: string): {
   if (/\b(no|nope|don'?t|skip|pass|not now|cancel|non|pas maintenant|annule)\b/.test(lower)) {
     return { decided: true, granted: false };
   }
-  const phoneMatch = utterance.replace(/[\s()-]/g, '').match(/\+?\d{9,15}/);
+  const phoneMatch = utterance.replace(/[\s().-]/g, '').match(/\+?\d{9,15}/);
   if (/\b(yes|yeah|yep|sure|please|send|text|oui|d'?accord|envoie|vas[- ]y)\b/.test(lower) || phoneMatch) {
     return {
       decided: true,
       granted: true,
-      number: phoneMatch ? (phoneMatch[0].startsWith('+') ? phoneMatch[0] : `+${phoneMatch[0]}`) : fallbackE164,
+      number: phoneMatch ? toE164(phoneMatch[0], language) : fallbackE164,
     };
   }
   return { decided: false, granted: false };
