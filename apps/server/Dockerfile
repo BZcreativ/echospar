@@ -20,4 +20,6 @@ ENV PORT=8000
 ENV HOST=0.0.0.0
 EXPOSE 8000
 
-CMD ["pnpm", "--filter", "@echospar/server", "start"]
+# Run node directly so it receives the shutdown signal itself
+WORKDIR /app/apps/server
+CMD ["node", "--import", "tsx", "src/index.ts"]
