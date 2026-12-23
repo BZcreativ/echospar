@@ -3,7 +3,7 @@ import Twilio from 'twilio';
 import { createInitialSessionState, type TurnEval } from '@echospar/shared';
 import { InterruptHistoryTracker } from '../src/voice/interrupt';
 import { buildConversationRelayOptions, detectInitialLanguage } from '../src/voice/twiml';
-import { VoiceSwapBuffer, buildLanguageSwitchMessage, buildVoiceConfigMessage } from '../src/voice/cr-config';
+import { buildLanguageSwitchMessage, buildVoiceConfigMessage } from '../src/voice/cr-config';
 import { mintWsToken, verifyWsToken } from '../src/security/wsToken';
 import { callerKeyFromTwilio, hashCallerIdentity } from '../src/security/hash';
 import { verifyTwilioWebhookSignature } from '../src/security/signature';
@@ -62,17 +62,15 @@ describe('EchoSpar server core invariants', () => {
     expect(Object.keys(msg)).not.toContain('conversationConfiguration');
   });
 
-  it('holds opening persona tokens in VoiceSwapBuffer until ack or timeout', () => {
-    const flushed: string[] = [];
-    const buf = new VoiceSwapBuffer((chunks) => flushed.push(...chunks), 500);
-    buf.start();
-    buf.push('Professor ');
-    buf.push('Curie ');
-    expect(flushed).toEqual([]);
-    buf.ack();
-    expect(flushed).toEqual(['Professor ', 'Curie ']);
-    buf.push('here.');
-    expect(flushed).toEqual(['Professor ', 'Curie ', 'here.']);
+  it('trims a reply the caller cut off after its tokens had all been sent', () => {
+    const tracker = new InterruptHistoryTracker();
+    tracker.beginUserTurn('Here is my pitch.');
+    expect(tracker.commitAssistantTurn('Enough about your vision. Why should I invest?', false)).toBe(true);
+    tracker.handleInterrupt('Enough about your vision.');
+    expect(tracker.getHistory()).toEqual([
+      { role: 'user', content: 'Here is my pitch.', status: 'completed' },
+      { role: 'assistant', content: 'Enough about your vision.', status: 'incomplete' },
+    ]);
   });
 
   it('signs and verifies HMAC WebSocket tokens and rejects tampering', () => {

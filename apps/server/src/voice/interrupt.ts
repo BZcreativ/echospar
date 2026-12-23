@@ -9,6 +9,8 @@ import type { ChatTurn } from '@echospar/shared';
  *  - On interrupt, `history.splice(replyIndex)` and push `utteranceUntilInterrupt`
  *    (status `'incomplete'`) ONLY if non-empty.
  *  - On normal stream completion, push `fullResponse` ONLY if `!aborted && history.length === replyIndex`.
+ *  - `replyIndex` survives that commit: tokens finish streaming seconds before Twilio finishes
+ *    speaking them, so most barge-ins arrive afterwards and must still trim to what was heard.
  */
 export class InterruptHistoryTracker {
   private readonly history: ChatTurn[] = [];
@@ -26,7 +28,6 @@ export class InterruptHistoryTracker {
     const trimmed = fullResponse.trim();
     if (!trimmed) return false;
     this.history.push({ role: 'assistant', content: trimmed, status: 'completed' });
-    this.replyIndex = undefined;
     return true;
   }
 
