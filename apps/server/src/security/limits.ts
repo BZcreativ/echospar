@@ -10,7 +10,9 @@ export class CallLimiter {
 
   constructor(private readonly limits: CallLimitsConfig) {}
 
+  /** Asking again for a call that already holds a line succeeds without counting it twice. */
   tryAcquire(callSid: string, callerHash: string, nowMs = Date.now()): { ok: boolean; reason?: string } {
+    if (this.activeCalls.has(callSid)) return { ok: true };
     if (this.activeCalls.size >= this.limits.maxConcurrentCalls) {
       return { ok: false, reason: 'max_concurrent_calls_reached' };
     }
