@@ -8,7 +8,7 @@ describe('a phone call, from the first webhook to hang-up', () => {
   let server: LocalServer;
 
   beforeAll(async () => {
-    server = await LocalServer.start({ MAX_CALLS_PER_CALLER_HOUR: '100' });
+    server = await LocalServer.start({ MAX_CALLS_PER_CALLER_HOUR: '100', SMS_ENABLED: '1' });
   }, 30_000);
   afterAll(async () => {
     await server?.stop();
@@ -97,6 +97,16 @@ describe('a phone call, from the first webhook to hang-up', () => {
     call.hangUp();
   });
 
+  it('asks a browser caller for a number instead of promising a text it cannot send', async () => {
+    const call = await server.call({ from: 'client:echospar-abc' });
+    await call.sayAndHear('I want to defend my quantum thesis', 2);
+    const [, question] = await call.sayAndHear('I am done', 2);
+    expect(question).toContain('say your mobile number');
+    expect(await call.sayAndHear('Yes please')).toEqual([expect.stringContaining('say your mobile number')]);
+    expect(await call.sayAndHear('07700 900 123')).toEqual([expect.stringContaining('on its way by text')]);
+    call.hangUp();
+  });
+
   it('warns once in ruthless mode before hanging up', async () => {
     const call = await server.call();
     await call.sayAndHear('Ruthless mode for my startup pitch', 2);
@@ -177,6 +187,14 @@ describe('a caller who goes quiet', () => {
     speaking(call, 'agentSpeaking', 'off');
     await until(() => call.utterances().length >= 5, 'a second nudge, not a goodbye');
     expect(call.utterances()[4]).toContain('Silence is not evidence');
+    call.hangUp();
+  });
+
+  it('gets a goodbye, not an SMS offer, when texts are switched off', async () => {
+    const call = await server.call();
+    await call.sayAndHear('I want to defend my quantum thesis', 2);
+    const [, end] = await call.sayAndHear('I am done', 2);
+    expect(end).toBe('Time is up. Your scorecard is waiting on the live dashboard. Call back anytime.');
     call.hangUp();
   });
 

@@ -1,11 +1,14 @@
 # Fly.io always-on container for EchoSpar Voice / TAC Server
 # Regions: `lhr` (London) closest to UK +44 & FR +33 PSTN traffic (use `cdg` as alternative).
+# Deploy from the repository root: see docs/deploy-server.md
 app = "echospar-server"
 primary_region = "lhr"
+# TAC waits up to 30s for live calls on shutdown; Fly's default would cut them after 5s
+kill_signal = "SIGTERM"
+kill_timeout = "35s"
 
 [build]
   dockerfile = "Dockerfile"
-  ignorefile = "../../.gitignore"
 
 [env]
   NODE_ENV = "production"

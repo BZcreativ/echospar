@@ -63,6 +63,16 @@ function parsePositiveInt(value: string | undefined, fallback: number): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
+/** The fallbacks are public in this repository, so production must bring its own secrets. */
+function readSecret(name: string, devFallback: string): string {
+  const value = process.env[name];
+  if (value && !value.startsWith('change-me')) return value;
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error(`${name} must be set to a long random value in production`);
+  }
+  return devFallback;
+}
+
 export function loadServerConfig(): ServerConfig {
   const phoneList = (process.env.TWILIO_PHONE_NUMBERS ?? '')
     .split(',')
@@ -93,8 +103,8 @@ export function loadServerConfig(): ServerConfig {
     ciEnabled: parseBool(process.env.CI_ENABLED, false),
     safeMode: parseBool(process.env.SAFE_MODE, false),
     validateSignature: parseBool(process.env.TWILIO_VALIDATE_SIGNATURE, false),
-    echoHashSalt: process.env.ECHO_HASH_SALT ?? 'dev-local-salt-replace-in-prod',
-    wsTokenSecret: process.env.WS_TOKEN_SECRET ?? 'dev-ws-secret-replace-in-prod',
+    echoHashSalt: readSecret('ECHO_HASH_SALT', 'dev-local-salt-replace-in-prod'),
+    wsTokenSecret: readSecret('WS_TOKEN_SECRET', 'dev-ws-secret-replace-in-prod'),
     maxCallDurationSeconds: parsePositiveInt(process.env.MAX_CALL_DURATION_SECONDS, 300),
     silenceTimeoutSeconds: parsePositiveInt(process.env.SILENCE_TIMEOUT_SECONDS, 8),
     maxConcurrentCalls: parsePositiveInt(process.env.MAX_CONCURRENT_CALLS, 5),
