@@ -42,6 +42,7 @@ export interface ServerConfig {
   maxCallDurationSeconds: number;
   maxConcurrentCalls: number;
   silenceTimeoutSeconds: number;
+  relayDebug: boolean;
   maxCallsPerCallerHour: number;
   ttsProvider: 'Google' | 'Amazon';
   personaVoices: Record<PersonaId, string>;
@@ -107,6 +108,7 @@ export function loadServerConfig(): ServerConfig {
     wsTokenSecret: readSecret('WS_TOKEN_SECRET', 'dev-ws-secret-replace-in-prod'),
     maxCallDurationSeconds: parsePositiveInt(process.env.MAX_CALL_DURATION_SECONDS, 300),
     silenceTimeoutSeconds: parsePositiveInt(process.env.SILENCE_TIMEOUT_SECONDS, 8),
+    relayDebug: parseBool(process.env.RELAY_DEBUG, false),
     maxConcurrentCalls: parsePositiveInt(process.env.MAX_CONCURRENT_CALLS, 5),
     maxCallsPerCallerHour: parsePositiveInt(process.env.MAX_CALLS_PER_CALLER_HOUR, 10),
     ttsProvider,

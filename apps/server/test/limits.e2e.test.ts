@@ -80,7 +80,7 @@ describe('answer latency', () => {
   });
 
   it('is published by the server after a debate turn', { timeout: 30_000 }, async () => {
-    const server = await LocalServer.start();
+    const server = await LocalServer.start({ RELAY_DEBUG: '1' });
     try {
       const call = await server.call();
       await call.sayAndHear('I want to defend my quantum thesis', 2);
@@ -88,6 +88,9 @@ describe('answer latency', () => {
       const { latency } = (await server.getJson('/health')) as { latency: { turns: number; p95Ms: number } };
       expect(latency.turns).toBe(1);
       expect(latency.p95Ms).toBeLessThan(1000);
+      call.send({ type: 'info', name: 'agentSpeaking', value: 'off' });
+      await until(() => server.logs().includes('[Relay] {"type":"info"'), 'the logged frame');
+      expect(server.logs()).not.toContain('surface codes');
       call.hangUp();
     } finally {
       await server.stop();

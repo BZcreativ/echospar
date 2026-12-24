@@ -34,7 +34,7 @@ import { resolveWebhookUrl, verifyTwilioWebhookSignature } from './security/sign
 import { mintWsToken, verifyWsToken } from './security/wsToken';
 import { CallLimiter } from './security/limits';
 import { buildConversationRelayOptions, detectInitialLanguage } from './voice/twiml';
-import { sendLanguageAndVoiceSwap, watchRelayFrames } from './voice/cr-config';
+import { logInfoFrames, sendLanguageAndVoiceSwap, watchRelayFrames } from './voice/cr-config';
 import { InterruptHistoryTracker } from './voice/interrupt';
 import { guardGreeting } from './voice/greeting';
 import { LatencyTracker, onFirstToken } from './voice/latency';
@@ -249,6 +249,7 @@ const voiceChannel = new VoiceChannel(tac, {
 // Registered ahead of TAC's own listeners, so it still sees what the webhook stored for this call
 const openCall = voiceChannel.handleWebSocketConnection.bind(voiceChannel);
 voiceChannel.handleWebSocketConnection = (ws) => {
+  if (config.relayDebug) logInfoFrames(ws);
   guardGreeting(ws, {
     timeoutMs: config.silenceTimeoutSeconds * 1000,
     describeCall: (callSid) => {
