@@ -146,6 +146,24 @@ export function buildRedirectFallbackTwiml(params: {
   ].join('\n');
 }
 
+export interface RelayFrameHandlers {
+  onSetup?: (callSid: string) => void;
+  onConfigUpdated?: () => void;
+  onAgentSpeaking?: (on: boolean) => void;
+  onCallerSpeaking?: (on: boolean) => void;
+  /** An unfinished transcript: the caller is mid-sentence. */
+  onPartialPrompt?: () => void;
+  onFinalPrompt?: () => void;
+  onError?: (description: string) => void;
+}
+
+/** Speaks a line on a socket TAC has not tied to a conversation yet. */
+export function sendRawLine(ws: WebSocket, text: string): boolean {
+  if (ws.readyState !== ws.OPEN) return false;
+  ws.send(JSON.stringify({ type: 'text', token: text, last: true }));
+  return true;
+}
+
 /**
  * TAC drops ConversationRelay's `info` and `error` frames, so watch the raw socket for them.
  * No reply waits on the ack: Twilio applies a new voice to the next text it receives, and
@@ -153,28 +171,28 @@ export function buildRedirectFallbackTwiml(params: {
  */
 export function watchRelayFrames(
   ws: WebSocket | null,
-  handlers: {
-    onConfigUpdated: () => void;
-    onAgentSpeaking: (on: boolean) => void;
-    onCallerSpeaking: (on: boolean) => void;
-    onError: (description: string) => void;
-  },
+  handlers: RelayFrameHandlers,
 ): void {
   ws?.on('message', (data) => {
-    let frame: { type?: string; name?: string; value?: unknown; description?: string };
+    let frame: { type?: string; name?: string; value?: unknown; last?: boolean; callSid?: string; description?: string };
     try {
       frame = JSON.parse(data.toString()) as typeof frame;
     } catch {
       return;
     }
     if (frame.type === 'info' && frame.name === 'configUpdated') {
-      handlers.onConfigUpdated();
+      handlers.onConfigUpdated?.();
     } else if (frame.type === 'info' && frame.name === 'agentSpeaking') {
-      handlers.onAgentSpeaking(frame.value === 'on');
+      handlers.onAgentSpeaking?.(frame.value === 'on');
     } else if (frame.type === 'info' && frame.name === 'clientSpeaking') {
-      handlers.onCallerSpeaking(frame.value === 'on');
+      handlers.onCallerSpeaking?.(frame.value === 'on');
+    } else if (frame.type === 'prompt') {
+      if (frame.last === false) handlers.onPartialPrompt?.();
+      else handlers.onFinalPrompt?.();
+    } else if (frame.type === 'setup' && frame.callSid) {
+      handlers.onSetup?.(frame.callSid);
     } else if (frame.type === 'error') {
-      handlers.onError(frame.description ?? 'unknown ConversationRelay error');
+      handlers.onError?.(frame.description ?? 'unknown ConversationRelay error');
     }
   });
 }
