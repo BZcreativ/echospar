@@ -36,7 +36,8 @@ import { CallLimiter } from './security/limits';
 import { buildConversationRelayOptions, detectInitialLanguage } from './voice/twiml';
 import { sendLanguageAndVoiceSwap, watchRelayFrames } from './voice/cr-config';
 import { InterruptHistoryTracker } from './voice/interrupt';
-import { SilenceWatchdog } from './voice/silence';
+import { guardGreeting } from './voice/greeting';
+import { SilenceWatchdog, silenceGoodbye, switchboardNudge } from './voice/silence';
 import { estimateSpeechMs } from './voice/speech';
 import {
   applyEvalToState,
@@ -76,6 +77,7 @@ interface PendingSetupInfo {
   from: string;
   to?: string;
   language: CallLanguage;
+  greeting?: string;
   rawPhone?: string;
   token?: string;
   verified: boolean;
@@ -106,10 +108,12 @@ const liveCalls = new Map<string, LiveCallContext>();
 const callSidToSessionId = new Map<string, string>();
 const pairingCodeToSessionId = new Map<string, string>();
 const pendingSetups = new Map<string, PendingSetupInfo>();
-/** Calls whose caller has not spoken yet: TAC opens no session for them, so nothing else ends them. */
-const unspokenCallTimers = new Map<string, NodeJS.Timeout>();
 
-async function terminateCall(callSid: string, conversationId?: string): Promise<void> {
+async function terminateCall(
+  callSid: string,
+  conversationId?: string,
+  socket?: ReturnType<typeof voiceChannel.getWebsocket>,
+): Promise<void> {
   if (twilioClient && callSid.startsWith('CA')) {
     try {
       await twilioClient.calls(callSid).update({ status: 'completed' });
@@ -118,11 +122,9 @@ async function terminateCall(callSid: string, conversationId?: string): Promise<
       console.warn(`[terminateCall:${callSid}] REST hangup failed, falling back to WS close:`, err);
     }
   }
-  if (conversationId) {
-    const ws = voiceChannel.getWebsocket(conversationId as never);
-    if (ws && ws.readyState === ws.OPEN) {
-      ws.send(JSON.stringify({ type: 'end' }));
-    }
+  const ws = socket ?? (conversationId ? voiceChannel.getWebsocket(conversationId as never) : null);
+  if (ws && ws.readyState === ws.OPEN) {
+    ws.send(JSON.stringify({ type: 'end' }));
   }
 }
 
@@ -139,29 +141,26 @@ async function speak(conversationId: ConversationId, text: string): Promise<void
 /** Says goodbye, then finishes and hangs up once Twilio has had time to speak it. */
 async function sayGoodbye(ctx: LiveCallContext, conversationId: ConversationId, text: string): Promise<void> {
   ctx.silence.cancel();
+  // The goodbye may be queued behind a reply that is still being spoken
+  const speechMs = ctx.spokenMs + estimateSpeechMs(text);
   ctx.hangupTimer = setTimeout(() => {
     const { callSid } = ctx.state;
     void finishSession(ctx.state, 'verdict', finishDeps)
       .catch((err) => console.warn(`[sayGoodbye:${callSid}] finish failed:`, err))
       .then(() => terminateCall(callSid, conversationId));
-  }, estimateSpeechMs(text));
+  }, speechMs);
   await speak(conversationId, text);
 }
 
 /** First silence: prompt the caller. Second in a row: end the call rather than bill dead air. */
 async function handleSilence(ctx: LiveCallContext, conversationId: ConversationId): Promise<void> {
   const fr = ctx.state.language === 'fr';
+  ctx.spokenMs = 0;
   // Once the debate is over with no text to offer, there is nothing left to prompt for
   const nothingToAsk = ctx.state.state === CallStateEnum.VERDICT_WRAPUP && !sendSms;
   if (ctx.nudged || nothingToAsk) {
     transitionState(ctx.state, CallStateEnum.VERDICT_WRAPUP);
-    await sayGoodbye(
-      ctx,
-      conversationId,
-      fr
-        ? 'Je ne vous entends plus, je libère la ligne. Rappelez quand vous serez prêt.'
-        : 'I can no longer hear you, so I will free the line. Call back when you are ready.',
-    );
+    await sayGoodbye(ctx, conversationId, silenceGoodbye(ctx.state.language));
     return;
   }
 
@@ -170,12 +169,11 @@ async function handleSilence(ctx: LiveCallContext, conversationId: ConversationI
   if (ctx.state.state === CallStateEnum.VERDICT_WRAPUP) {
     line = smsQuestion(ctx);
   } else if (ctx.state.persona === 'switchboard') {
-    line = fr ? 'Vous êtes toujours là ? Que défendez-vous aujourd’hui ?' : 'Still there? What are you defending today?';
+    line = switchboardNudge(ctx.state.language);
   } else {
     line = fr ? SILENCE_NUDGES[ctx.state.persona].fr : SILENCE_NUDGES[ctx.state.persona].en;
   }
   ctx.history.addAgentLine(line);
-  ctx.spokenMs = 0;
   await speak(conversationId, line);
   ctx.silence.startWaiting(ctx.spokenMs);
 }
@@ -243,6 +241,25 @@ const tac = await TAC.create({ config: tacConfig });
 const voiceChannel = new VoiceChannel(tac, {
   memoryMode: config.tacMode === 'memory' ? 'once' : 'never',
 });
+
+// Registered ahead of TAC's own listeners, so it still sees what the webhook stored for this call
+const openCall = voiceChannel.handleWebSocketConnection.bind(voiceChannel);
+voiceChannel.handleWebSocketConnection = (ws) => {
+  guardGreeting(ws, {
+    timeoutMs: config.silenceTimeoutSeconds * 1000,
+    describeCall: (callSid) => {
+      const pending = pendingSetups.get(callSid);
+      return { greeting: pending?.greeting ?? '', language: pending?.language ?? 'en' };
+    },
+    scheduleMaxDuration: (onExpire) => limiter.scheduleMaxDuration(onExpire),
+    hangUp: (callSid, socket) => {
+      console.log(`[Silence:${callSid}] caller never spoke, hanging up`);
+      void terminateCall(callSid, undefined, socket);
+    },
+    onAbandoned: (callSid) => pendingSetups.delete(callSid),
+  });
+  openCall(ws);
+};
 // Inbound texts (the REMATCH coach) need Conversation Orchestrator; the outbound debrief does not
 const smsChannel =
   config.smsEnabled && tac.isOrchestratorEnabled() ? new SMSChannel(tac, { memoryMode: 'always' }) : undefined;
@@ -308,6 +325,9 @@ voiceChannel.onInboundCallTwiml(async (req) => {
         ? "Welcome back to EchoSpar's AI Switchboard. All voices are AI, and we kept a note of your last objection—say 'forget me' anytime. Ready for a rematch, or defending something new?"
         : PERSONA_SPECS.switchboard.openerTemplate;
 
+  const pending = pendingSetups.get(callSid);
+  if (pending) pending.greeting = greeting;
+
   const opts = buildConversationRelayOptions(config, 'switchboard', 'pressure', greeting, language);
   return {
     ...opts,
@@ -354,21 +374,26 @@ voiceChannel.on('setup', (data: {
     token: rawToken,
     verified: Boolean(verifiedPayload),
   });
-
-  const greeting = language === 'fr' ? PERSONA_SPECS.switchboard.frOpenerTemplate : PERSONA_SPECS.switchboard.openerTemplate;
-  clearTimeout(unspokenCallTimers.get(data.callSid));
-  unspokenCallTimers.set(
-    data.callSid,
-    setTimeout(() => {
-      unspokenCallTimers.delete(data.callSid);
-      pendingSetups.delete(data.callSid);
-      console.log(`[Silence:${data.callSid}] caller never spoke, hanging up`);
-      void terminateCall(data.callSid);
-    }, estimateSpeechMs(greeting) + 2 * config.silenceTimeoutSeconds * 1000).unref(),
-  );
 });
 
-tac.onMessageReady(async ({ conversationId, message, memory, session, channel, abortSignal }) => {
+tac.onMessageReady(async (incoming) => {
+  try {
+    return await handleMessage(incoming);
+  } finally {
+    // Whatever the turn did, even fail, it is now up to the caller to speak
+    const ctx = liveCalls.get(incoming.conversationId as string);
+    if (ctx && !ctx.hangupTimer) ctx.silence.startWaiting(ctx.spokenMs);
+  }
+});
+
+const handleMessage: Parameters<typeof tac.onMessageReady>[0] = async ({
+  conversationId,
+  message,
+  memory,
+  session,
+  channel,
+  abortSignal,
+}) => {
   const convId = conversationId as string;
 
   // Handle inbound SMS rematch replies through the same Memory-aware agent
@@ -413,8 +438,6 @@ tac.onMessageReady(async ({ conversationId, message, memory, session, channel, a
     }
 
     const callSid = setupInfo?.callSid ?? sessionCallSid ?? convId;
-    clearTimeout(unspokenCallTimers.get(callSid));
-    unspokenCallTimers.delete(callSid);
     const fromIdentity = setupInfo?.from ?? 'client:anonymous';
     const language: CallLanguage = setupInfo?.language ?? detectInitialLanguage(setupInfo?.to);
     const callerKey = callerKeyFromTwilio(fromIdentity, config.echoHashSalt);
@@ -464,6 +487,7 @@ tac.onMessageReady(async ({ conversationId, message, memory, session, channel, a
       },
       onAgentSpeaking: (on) => silence.agentSpeaking(on),
       onCallerSpeaking: (on) => silence.callerSpeaking(on),
+      onPartialPrompt: () => silence.callerSpeaking(true),
       onError: (description) => console.warn(`[ConversationRelay:${convId}] ${description}`),
     });
     callSidToSessionId.set(callSid, convId);
@@ -494,7 +518,6 @@ tac.onMessageReady(async ({ conversationId, message, memory, session, channel, a
         ? 'C’est compris. J’ai effacé votre historique EchoSpar et je ne conserverai aucune note de cet appel.'
         : 'Understood. I have wiped your EchoSpar history and will not save notes from this call.';
     await speak(conversationId, reply);
-    ctx.silence.startWaiting(ctx.spokenMs);
     return;
   }
 
@@ -553,7 +576,7 @@ tac.onMessageReady(async ({ conversationId, message, memory, session, channel, a
       }),
       abortSignal !== undefined ? { signal: abortSignal } : undefined,
     );
-    ctx.spokenMs += estimateSpeechMs(openerText);
+    ctx.spokenMs = abortSignal?.aborted ? 0 : ctx.spokenMs + estimateSpeechMs(openerText);
     ctx.history.commitAssistantTurn(openerText, Boolean(abortSignal?.aborted));
     await sessionDocWriter.patch(
       convId,
@@ -569,7 +592,6 @@ tac.onMessageReady(async ({ conversationId, message, memory, session, channel, a
       language: ctx.state.language,
       updatedAt: new Date().toISOString(),
     });
-    ctx.silence.startWaiting(ctx.spokenMs);
     return;
   }
 
@@ -606,7 +628,6 @@ tac.onMessageReady(async ({ conversationId, message, memory, session, channel, a
     } else {
       ctx.consentRepeated = true;
       await speak(conversationId, smsQuestion(ctx));
-      ctx.silence.startWaiting(ctx.spokenMs);
     }
     return;
   }
@@ -705,7 +726,7 @@ tac.onMessageReady(async ({ conversationId, message, memory, session, channel, a
       }),
       abortSignal !== undefined ? { signal: abortSignal } : undefined,
     );
-    ctx.spokenMs += estimateSpeechMs(fullResponse);
+    ctx.spokenMs = signal.aborted ? 0 : ctx.spokenMs + estimateSpeechMs(fullResponse);
     ctx.history.commitAssistantTurn(fullResponse, signal.aborted);
   } catch (err) {
     if (signal.aborted) return;
@@ -734,8 +755,7 @@ tac.onMessageReady(async ({ conversationId, message, memory, session, channel, a
       await speak(conversationId, `${timeUp} ${smsQuestion(ctx)}`);
     }
   }
-  ctx.silence.startWaiting(ctx.spokenMs);
-});
+};
 
 tac.onInterrupt(({ conversationId, utteranceUntilInterrupt }) => {
   const ctx = liveCalls.get(conversationId as string);
