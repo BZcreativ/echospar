@@ -125,7 +125,7 @@ export function loadServerConfig(): ServerConfig {
     llmProvider,
     openaiApiKey: process.env.OPENAI_API_KEY ?? '',
     geminiApiKey: process.env.GEMINI_API_KEY ?? '',
-    llmModel: process.env.LLM_MODEL ?? (llmProvider === 'gemini' ? 'gemini-2.5-flash' : 'gpt-4o-mini'),
-    evalModel: process.env.EVAL_MODEL ?? (llmProvider === 'gemini' ? 'gemini-2.5-flash' : 'gpt-4o-mini'),
+    llmModel: process.env.LLM_MODEL ?? (llmProvider === 'gemini' ? 'gemini-3.5-flash-lite' : 'gpt-4o-mini'),
+    evalModel: process.env.EVAL_MODEL ?? (llmProvider === 'gemini' ? 'gemini-3.5-flash-lite' : 'gpt-4o-mini'),
   };
 }
