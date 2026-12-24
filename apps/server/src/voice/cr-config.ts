@@ -157,6 +157,14 @@ export interface RelayFrameHandlers {
   onError?: (description: string) => void;
 }
 
+/** Logs Twilio's `info` frames as received: the JSON of `speaker-events` is not documented. */
+export function logInfoFrames(ws: WebSocket): void {
+  ws.on('message', (data) => {
+    const raw = data.toString();
+    if (/"type"\s*:\s*"info"/.test(raw)) console.log(`[Relay] ${raw}`);
+  });
+}
+
 /** Speaks a line on a socket TAC has not tied to a conversation yet. */
 export function sendRawLine(ws: WebSocket, text: string): boolean {
   if (ws.readyState !== ws.OPEN) return false;
