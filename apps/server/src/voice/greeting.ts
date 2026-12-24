@@ -1,22 +1,23 @@
 import type { WebSocket } from 'ws';
 import type { CallLanguage } from '@echospar/shared';
 import { sendRawLine, watchRelayFrames } from './cr-config';
-import { SilenceWatchdog, silenceGoodbye, switchboardNudge } from './silence';
+import { SilenceWatchdog, lineBusy, silenceGoodbye, switchboardNudge } from './silence';
 import { estimateSpeechMs } from './speech';
 
 export interface GreetingGuardOptions {
   timeoutMs: number;
   /** What Twilio is reading out when the call starts. */
   describeCall: (callSid: string) => { greeting: string; language: CallLanguage };
+  /** Takes a line for this call; false when the call limits are reached. */
+  admit: (callSid: string, from: string | undefined) => boolean;
   scheduleMaxDuration: (onExpire: () => void) => NodeJS.Timeout;
   hangUp: (callSid: string, ws: WebSocket) => void;
-  /** The line closed without the caller having said a word. */
-  onAbandoned: (callSid: string) => void;
+  onClosed: (callSid: string, callerSpoke: boolean) => void;
 }
 
 /**
  * Looks after a call from pick-up to the caller's first words. TAC only opens a session on the
- * first prompt, so until then a silent caller has no watchdog and no duration cap.
+ * first prompt, so until then a silent caller has no watchdog and escapes the call limits.
  */
 export function guardGreeting(ws: WebSocket, options: GreetingGuardOptions): void {
   let callSid: string | undefined;
@@ -47,10 +48,17 @@ export function guardGreeting(ws: WebSocket, options: GreetingGuardOptions): voi
   };
 
   watchRelayFrames(ws, {
-    onSetup: (sid) => {
+    onSetup: (sid, from) => {
       callSid = sid;
       const call = options.describeCall(sid);
       language = call.language;
+      if (!options.admit(sid, from)) {
+        const line = lineBusy(language);
+        sendRawLine(ws, line);
+        // Queued behind the greeting, which Twilio has already started
+        hangupTimer = setTimeout(hangUp, estimateSpeechMs(call.greeting + line));
+        return;
+      }
       maxDurationTimer = options.scheduleMaxDuration(hangUp);
       silence.startWaiting(estimateSpeechMs(call.greeting));
     },
@@ -65,6 +73,6 @@ export function guardGreeting(ws: WebSocket, options: GreetingGuardOptions): voi
   });
   ws.on('close', () => {
     stop();
-    if (callSid && !callerSpoke) options.onAbandoned(callSid);
+    if (callSid) options.onClosed(callSid, callerSpoke);
   });
 }

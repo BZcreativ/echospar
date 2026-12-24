@@ -6,6 +6,12 @@ export function switchboardNudge(language: CallLanguage): string {
     : 'Still there? What are you defending today?';
 }
 
+export function lineBusy(language: CallLanguage): string {
+  return language === 'fr'
+    ? 'Toutes nos lignes sont occupées pour le moment. Rappelez un peu plus tard.'
+    : 'All our lines are busy right now. Please call back a little later.';
+}
+
 export function silenceGoodbye(language: CallLanguage): string {
   return language === 'fr'
     ? 'Je ne vous entends plus, je libère la ligne. Rappelez quand vous serez prêt.'
