@@ -38,6 +38,7 @@ import { buildConversationRelayOptions, detectInitialLanguage } from './voice/tw
 import { sendLanguageAndVoiceSwap, watchRelayFrames } from './voice/cr-config';
 import { InterruptHistoryTracker } from './voice/interrupt';
 import { guardGreeting } from './voice/greeting';
+import { LatencyTracker, onFirstToken } from './voice/latency';
 import { SilenceWatchdog, silenceGoodbye, switchboardNudge } from './voice/silence';
 import { estimateSpeechMs } from './voice/speech';
 import {
@@ -68,6 +69,8 @@ interface LiveCallContext {
   /** Estimated speaking time of everything sent in the current turn. */
   spokenMs: number;
   nudged: boolean;
+  /** When Twilio's latest final transcript arrived. */
+  promptAt: number;
   /** Pending hang-up: the goodbye is being spoken and further speech is ignored. */
   hangupTimer?: NodeJS.Timeout;
 }
@@ -109,6 +112,7 @@ const liveCalls = new Map<string, LiveCallContext>();
 const callSidToSessionId = new Map<string, string>();
 const pairingCodeToSessionId = new Map<string, string>();
 const pendingSetups = new Map<string, PendingSetupInfo>();
+const latency = new LatencyTracker();
 
 async function terminateCall(
   callSid: string,
@@ -252,12 +256,21 @@ voiceChannel.handleWebSocketConnection = (ws) => {
       const pending = pendingSetups.get(callSid);
       return { greeting: pending?.greeting ?? '', language: pending?.language ?? 'en' };
     },
+    admit: (callSid, from) => {
+      const identity = from || pendingSetups.get(callSid)?.from || 'client:anonymous';
+      const limit = limiter.tryAcquire(callSid, callerKeyFromTwilio(identity, config.echoHashSalt).hash);
+      if (!limit.ok) console.warn(`[Limits:${callSid}] refused: ${limit.reason}`);
+      return limit.ok;
+    },
     scheduleMaxDuration: (onExpire) => limiter.scheduleMaxDuration(onExpire),
     hangUp: (callSid, socket) => {
-      console.log(`[Silence:${callSid}] caller never spoke, hanging up`);
+      console.log(`[Greeting:${callSid}] caller never spoke, hanging up`);
       void terminateCall(callSid, undefined, socket);
     },
-    onAbandoned: (callSid) => pendingSetups.delete(callSid),
+    onClosed: (callSid, callerSpoke) => {
+      limiter.release(callSid);
+      if (!callerSpoke) pendingSetups.delete(callSid);
+    },
   });
   openCall(ws);
 };
@@ -480,8 +493,10 @@ const handleMessage: Parameters<typeof tac.onMessageReady>[0] = async ({
       consentRepeated: false,
       spokenMs: 0,
       nudged: false,
+      promptAt: performance.now(),
     };
     const { silence } = ctx;
+    const live = ctx;
     liveCalls.set(convId, ctx);
     watchRelayFrames(voiceChannel.getWebsocket(conversationId), {
       onConfigUpdated: () => {
@@ -491,6 +506,9 @@ const handleMessage: Parameters<typeof tac.onMessageReady>[0] = async ({
       onAgentSpeaking: (on) => silence.agentSpeaking(on),
       onCallerSpeaking: (on) => silence.callerSpeaking(on),
       onPartialPrompt: () => silence.callerSpeaking(true),
+      onFinalPrompt: () => {
+        live.promptAt = performance.now();
+      },
       onError: (description) => console.warn(`[ConversationRelay:${convId}] ${description}`),
     });
     callSidToSessionId.set(callSid, convId);
@@ -717,16 +735,24 @@ const handleMessage: Parameters<typeof tac.onMessageReady>[0] = async ({
   );
 
   const signal = abortSignal ?? new AbortController().signal;
+  const { promptAt } = ctx;
   try {
     const fullResponse = await voiceChannel.sendStreamingResponse(
       conversationId,
-      llm.streamTurn({
-        persona: ctx.state.persona,
-        systemPrompt,
-        history: ctx.history.getHistory(),
-        maxSentences: PERSONA_SPECS[ctx.state.persona].maxSpokenSentences,
-        signal,
-      }),
+      onFirstToken(
+        llm.streamTurn({
+          persona: ctx.state.persona,
+          systemPrompt,
+          history: ctx.history.getHistory(),
+          maxSentences: PERSONA_SPECS[ctx.state.persona].maxSpokenSentences,
+          signal,
+        }),
+        () => {
+          const ms = performance.now() - promptAt;
+          latency.record(ms);
+          console.log(`[Latency:${convId}] first token after ${Math.round(ms)} ms`);
+        },
+      ),
       abortSignal !== undefined ? { signal: abortSignal } : undefined,
     );
     ctx.spokenMs = signal.aborted ? 0 : ctx.spokenMs + estimateSpeechMs(fullResponse);
@@ -784,6 +810,7 @@ app.get('/health', async () => ({
   llmProvider: llm.name,
   ttsProvider: config.ttsProvider,
   activeCalls: limiter.activeCount(),
+  latency: latency.summary(),
   syncEnabled: useSync,
   smsEnabled: config.smsEnabled,
 }));

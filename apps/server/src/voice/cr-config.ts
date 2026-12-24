@@ -147,7 +147,7 @@ export function buildRedirectFallbackTwiml(params: {
 }
 
 export interface RelayFrameHandlers {
-  onSetup?: (callSid: string) => void;
+  onSetup?: (callSid: string, from: string | undefined) => void;
   onConfigUpdated?: () => void;
   onAgentSpeaking?: (on: boolean) => void;
   onCallerSpeaking?: (on: boolean) => void;
@@ -174,7 +174,7 @@ export function watchRelayFrames(
   handlers: RelayFrameHandlers,
 ): void {
   ws?.on('message', (data) => {
-    let frame: { type?: string; name?: string; value?: unknown; last?: boolean; callSid?: string; description?: string };
+    let frame: { type?: string; name?: string; value?: unknown; last?: boolean; callSid?: string; from?: string; description?: string };
     try {
       frame = JSON.parse(data.toString()) as typeof frame;
     } catch {
@@ -190,7 +190,7 @@ export function watchRelayFrames(
       if (frame.last === false) handlers.onPartialPrompt?.();
       else handlers.onFinalPrompt?.();
     } else if (frame.type === 'setup' && frame.callSid) {
-      handlers.onSetup?.(frame.callSid);
+      handlers.onSetup?.(frame.callSid, frame.from);
     } else if (frame.type === 'error') {
       handlers.onError?.(frame.description ?? 'unknown ConversationRelay error');
     }
