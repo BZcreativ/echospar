@@ -19,6 +19,8 @@ export interface FinishDependencies {
   callerStore: CallerStore;
   sessionDocWriter: SessionDocWriter;
   sendSms?: (to: string, body: string) => Promise<void>;
+  /** Whether inbound texts reach the server, so the debrief may invite a reply. */
+  canReplyBySms?: boolean;
   onCleanup?: (sessionId: string) => void;
   getExtras?: (sessionId: string) => { caseStrength: CaseStrengthPoint[]; transcriptTail: string };
 }
@@ -87,7 +89,7 @@ export async function finishSession(
   let smsStatus: FinishResult['smsStatus'] = 'none';
   if (state.smsConsent.granted && state.smsConsent.number && deps.sendSms) {
     try {
-      const body = formatSmsDebrief(summary, state.language);
+      const body = formatSmsDebrief(summary, state.language, deps.canReplyBySms);
       await deps.sendSms(state.smsConsent.number, body);
       smsStatus = 'sent';
     } catch (err) {

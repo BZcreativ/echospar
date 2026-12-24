@@ -48,6 +48,7 @@ import {
   transitionState,
 } from './state/machine';
 import { finishSession } from './state/finish';
+import { createSmsSender } from './messaging/sender';
 import { InMemoryCallerStore, TwilioSyncCallerStore, type CallerStore } from './store/callerStore';
 import { NoopSessionDocWriter, TwilioSyncSessionDocWriter, type SessionDocWriter } from './store/sessionDoc';
 
@@ -150,7 +151,9 @@ async function sayGoodbye(ctx: LiveCallContext, conversationId: ConversationId, 
 /** First silence: prompt the caller. Second in a row: end the call rather than bill dead air. */
 async function handleSilence(ctx: LiveCallContext, conversationId: ConversationId): Promise<void> {
   const fr = ctx.state.language === 'fr';
-  if (ctx.nudged) {
+  // Once the debate is over with no text to offer, there is nothing left to prompt for
+  const nothingToAsk = ctx.state.state === CallStateEnum.VERDICT_WRAPUP && !sendSms;
+  if (ctx.nudged || nothingToAsk) {
     transitionState(ctx.state, CallStateEnum.VERDICT_WRAPUP);
     await sayGoodbye(
       ctx,
@@ -165,7 +168,7 @@ async function handleSilence(ctx: LiveCallContext, conversationId: ConversationI
   ctx.nudged = true;
   let line: string;
   if (ctx.state.state === CallStateEnum.VERDICT_WRAPUP) {
-    line = smsQuestion(ctx.state.language);
+    line = smsQuestion(ctx);
   } else if (ctx.state.persona === 'switchboard') {
     line = fr ? 'Vous êtes toujours là ? Que défendez-vous aujourd’hui ?' : 'Still there? What are you defending today?';
   } else {
@@ -215,10 +218,23 @@ async function hangUpOnCaller(ctx: LiveCallContext, conversationId: Conversation
   );
 }
 
-function smsQuestion(language: CallLanguage): string {
+/** Offers the scorecard by text, asking for a number when the caller has none (browser calls). */
+function smsQuestion(ctx: LiveCallContext): string {
+  const fr = ctx.state.language === 'fr';
+  if (ctx.rawPhone) {
+    return fr
+      ? 'Voulez-vous recevoir votre score sur 4 dimensions par SMS ? Dites oui ou non.'
+      : 'Want your 4-dimension scorecard texted to you? Say yes or no.';
+  }
+  return fr
+    ? 'Pour recevoir votre score par SMS, dites votre numéro de portable. Sinon, dites non.'
+    : 'To get your scorecard by text, say your mobile number with its country code. Otherwise, say no.';
+}
+
+function noSmsGoodbye(language: CallLanguage): string {
   return language === 'fr'
-    ? 'Voulez-vous recevoir votre score sur 4 dimensions par SMS ? Dites oui ou non.'
-    : 'Want your 4-dimension scorecard texted to you? Say yes or no.';
+    ? 'Votre score est prêt sur le tableau de bord. À bientôt.'
+    : 'Your scorecard is waiting on the live dashboard. Call back anytime.';
 }
 
 const tacConfig = TACConfig.fromEnv();
@@ -227,16 +243,17 @@ const tac = await TAC.create({ config: tacConfig });
 const voiceChannel = new VoiceChannel(tac, {
   memoryMode: config.tacMode === 'memory' ? 'once' : 'never',
 });
-const smsChannel = config.smsEnabled ? new SMSChannel(tac, { memoryMode: 'always' }) : undefined;
+// Inbound texts (the REMATCH coach) need Conversation Orchestrator; the outbound debrief does not
+const smsChannel =
+  config.smsEnabled && tac.isOrchestratorEnabled() ? new SMSChannel(tac, { memoryMode: 'always' }) : undefined;
+const sendSms =
+  config.smsEnabled && twilioClient ? createSmsSender(twilioClient, config.twilioPhoneNumbers) : undefined;
 
 const finishDeps = {
   callerStore,
   sessionDocWriter,
-  sendSms: smsChannel
-    ? async (to: string, body: string) => {
-        await smsChannel.initiateOutboundConversation({ to, message: body });
-      }
-    : undefined,
+  sendSms,
+  canReplyBySms: Boolean(smsChannel),
   getExtras: (sessionId: string) => {
     const ctx = liveCalls.get(sessionId);
     return {
@@ -558,8 +575,13 @@ tac.onMessageReady(async ({ conversationId, message, memory, session, channel, a
 
   // Stage 4: Verdict wrap-up SMS opt-in capture (EN + FR)
   if (ctx.state.state === CallStateEnum.VERDICT_WRAPUP) {
-    const consent = parseSmsConsent(message, ctx.rawPhone);
-    if (consent.decided) {
+    if (!sendSms) {
+      await sayGoodbye(ctx, conversationId, noSmsGoodbye(ctx.state.language));
+      return;
+    }
+    const consent = parseSmsConsent(message, ctx.rawPhone, ctx.state.language);
+    // A bare "yes" without a number to text cannot be honoured: ask for the number instead
+    if (consent.decided && (!consent.granted || consent.number)) {
       ctx.state.smsConsent = {
         granted: consent.granted,
         number: consent.number,
@@ -570,22 +592,20 @@ tac.onMessageReady(async ({ conversationId, message, memory, session, channel, a
         ctx.state.language === 'fr'
           ? consent.granted
             ? 'Votre fiche de score EchoSpar arrive par SMS. Rappelez quand vous voulez pour votre revanche.'
-            : 'Aucun SMS envoyé. Votre score est prêt sur le tableau de bord. À bientôt.'
+            : `Aucun SMS envoyé. ${noSmsGoodbye('fr')}`
           : consent.granted
             ? 'Your EchoSpar scorecard is on its way by text. Call back anytime for your rematch.'
-            : 'No text sent. Your scorecard is waiting on the live dashboard. Call back anytime.';
+            : `No text sent. ${noSmsGoodbye('en')}`;
       await sayGoodbye(ctx, conversationId, reply);
     } else if (ctx.consentRepeated) {
       await sayGoodbye(
         ctx,
         conversationId,
-        ctx.state.language === 'fr'
-          ? 'Je n’envoie rien. Votre score est prêt sur le tableau de bord. À bientôt.'
-          : 'I will not send anything. Your scorecard is waiting on the live dashboard. Goodbye.',
+        `${ctx.state.language === 'fr' ? 'Je n’envoie rien.' : 'I will not send anything.'} ${noSmsGoodbye(ctx.state.language)}`,
       );
     } else {
       ctx.consentRepeated = true;
-      await speak(conversationId, smsQuestion(ctx.state.language));
+      await speak(conversationId, smsQuestion(ctx));
       ctx.silence.startWaiting(ctx.spokenMs);
     }
     return;
@@ -707,7 +727,11 @@ tac.onMessageReady(async ({ conversationId, message, memory, session, channel, a
     // After a barge-in the question would be talked over; the caller's next turn prompts it
     if (!signal.aborted) {
       const timeUp = ctx.state.language === 'fr' ? 'Le temps est écoulé.' : 'Time is up.';
-      await speak(conversationId, `${timeUp} ${smsQuestion(ctx.state.language)}`);
+      if (!sendSms) {
+        await sayGoodbye(ctx, conversationId, `${timeUp} ${noSmsGoodbye(ctx.state.language)}`);
+        return;
+      }
+      await speak(conversationId, `${timeUp} ${smsQuestion(ctx)}`);
     }
   }
   ctx.silence.startWaiting(ctx.spokenMs);
