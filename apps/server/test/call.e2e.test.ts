@@ -198,9 +198,10 @@ describe('a caller who goes quiet', () => {
     call.hangUp();
   });
 
-  it('is hung up on when they never speak at all', { timeout: 30_000 }, async () => {
+  // Runs on estimated speech lengths alone: greeting, prompt and goodbye take about 27 s
+  it('is hung up on when they never speak at all', { timeout: 45_000 }, async () => {
     const call = await server.call();
-    await until(() => server.logs().includes(`[Silence:${call.callSid}] caller never spoke`), 'the hang-up', 25_000);
+    await until(() => server.logs().includes(`[Silence:${call.callSid}] caller never spoke`), 'the hang-up', 40_000);
     call.hangUp();
   });
 

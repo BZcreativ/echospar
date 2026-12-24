@@ -1,3 +1,17 @@
+import type { CallLanguage } from '@echospar/shared';
+
+export function switchboardNudge(language: CallLanguage): string {
+  return language === 'fr'
+    ? 'Vous êtes toujours là ? Que défendez-vous aujourd’hui ?'
+    : 'Still there? What are you defending today?';
+}
+
+export function silenceGoodbye(language: CallLanguage): string {
+  return language === 'fr'
+    ? 'Je ne vous entends plus, je libère la ligne. Rappelez quand vous serez prêt.'
+    : 'I can no longer hear you, so I will free the line. Call back when you are ready.';
+}
+
 /** Upper bound for one uninterrupted answer, in case the end-of-speech event never arrives. */
 const MAX_CALLER_SPEECH_MS = 60_000;
 
@@ -12,6 +26,7 @@ export class SilenceWatchdog {
   private waiting = false;
   private speechMs = 0;
   private agentIsSpeaking = false;
+  private callerIsSpeaking = false;
 
   constructor(
     private readonly onSilence: () => void,
@@ -22,7 +37,8 @@ export class SilenceWatchdog {
   startWaiting(speechMs: number): void {
     this.waiting = true;
     this.speechMs = speechMs;
-    this.schedule(speechMs + this.timeoutMs);
+    // A barge-in starts before the interrupted turn is over
+    this.schedule(this.callerIsSpeaking ? MAX_CALLER_SPEECH_MS : speechMs + this.timeoutMs);
   }
 
   agentSpeaking(on: boolean): void {
@@ -31,20 +47,19 @@ export class SilenceWatchdog {
   }
 
   callerSpeaking(on: boolean): void {
-    if (on) {
-      this.schedule(MAX_CALLER_SPEECH_MS);
-    } else {
-      this.scheduleSilence();
-    }
+    this.callerIsSpeaking = on;
+    this.scheduleSilence();
   }
 
   cancel(): void {
+    this.callerIsSpeaking = false;
     this.waiting = false;
     clearTimeout(this.timer);
   }
 
   private scheduleSilence(): void {
-    this.schedule(this.agentIsSpeaking ? this.speechMs + this.timeoutMs : this.timeoutMs);
+    if (this.callerIsSpeaking) this.schedule(MAX_CALLER_SPEECH_MS);
+    else this.schedule(this.agentIsSpeaking ? this.speechMs + this.timeoutMs : this.timeoutMs);
   }
 
   private schedule(delayMs: number): void {
