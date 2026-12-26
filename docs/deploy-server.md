@@ -11,7 +11,7 @@ fly deploy . --config apps/server/fly.toml --dockerfile apps/server/Dockerfile -
 ```
 
 `.env.fly` is ignored by git, like every `.env.*` file except `.env.example`. Put only these in it, one `NAME=value` per line, without comments:
-`TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_API_KEY`, `TWILIO_API_SECRET`, `TWILIO_PHONE_NUMBERS`, `TWILIO_VOICE_PUBLIC_DOMAIN` (`echospar-server.fly.dev`), `TWILIO_SYNC_SERVICE_SID`, `TWILIO_TWIML_APP_SID`, `GEMINI_API_KEY`, `ECHO_HASH_SALT` and `WS_TOKEN_SECRET` (`openssl rand -hex 32` for each of the last two).
+`TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_API_KEY`, `TWILIO_API_SECRET`, `TWILIO_PHONE_NUMBERS`, `TWILIO_VOICE_PUBLIC_DOMAIN` (`echospar-server.fly.dev`), `TWILIO_SYNC_SERVICE_SID`, `TWILIO_TWIML_APP_SID`, `GEMINI_API_KEY` (or `OPENROUTER_API_KEY`, with `LLM_PROVIDER = "openrouter"` in `fly.toml`), `ECHO_HASH_SALT` and `WS_TOKEN_SECRET` (`openssl rand -hex 32` for each of the last two).
 
 - Do not import `.env` itself: it would override production settings such as `TWILIO_VALIDATE_SIGNATURE`.
 - Keep one machine (`--ha=false`): live calls are held in memory.

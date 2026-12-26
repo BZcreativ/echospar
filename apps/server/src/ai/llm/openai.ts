@@ -2,20 +2,21 @@ import { TurnEvalSchema, type EvaluateTurnRequest, type LLMProvider, type Stream
 import { SHADOW_EVALUATOR_SYSTEM_PROMPT } from '../prompts';
 
 export class OpenAILLMProvider implements LLMProvider {
-  readonly name = 'openai';
-
+  /** OpenRouter speaks the same API, so it reuses this adapter with its own name and URL. */
   constructor(
     private readonly apiKey: string,
     private readonly llmModel: string,
     private readonly evalModel: string,
+    readonly name: 'openai' | 'openrouter' = 'openai',
+    private readonly baseUrl = 'https://api.openai.com/v1',
   ) {}
 
   async *streamTurn(req: StreamTurnRequest): AsyncIterable<string> {
     if (!this.apiKey) {
-      throw new Error('OPENAI_API_KEY is required when LLM_PROVIDER=openai');
+      throw new Error(`${this.name.toUpperCase()}_API_KEY is required when LLM_PROVIDER=${this.name}`);
     }
 
-    const res = await fetch('https://api.openai.com/v1/chat/completions', {
+    const res = await fetch(`${this.baseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${this.apiKey}`,
@@ -35,7 +36,7 @@ export class OpenAILLMProvider implements LLMProvider {
     });
 
     if (!res.ok || !res.body) {
-      throw new Error(`OpenAI stream failed: HTTP ${res.status}`);
+      throw new Error(`${this.name} stream failed: HTTP ${res.status}`);
     }
 
     const reader = res.body.getReader();
@@ -58,25 +59,27 @@ export class OpenAILLMProvider implements LLMProvider {
         if (!trimmed.startsWith('data:')) continue;
         const data = trimmed.slice(5).trim();
         if (data === '[DONE]') return;
+        let parsed: { choices?: Array<{ delta?: { content?: string } }>; error?: { code?: string | number } };
         try {
-          const parsed = JSON.parse(data) as {
-            choices?: Array<{ delta?: { content?: string } }>;
-          };
-          const token = parsed.choices?.[0]?.delta?.content;
-          if (token) yield token;
+          parsed = JSON.parse(data);
         } catch {
           // Ignore incomplete keep-alive chunk
+          continue;
         }
+        // OpenRouter reports a failure after the first token inside the stream, with HTTP 200
+        if (parsed.error) throw new Error(`${this.name} stream failed: ${parsed.error.code ?? 'unknown error'}`);
+        const token = parsed.choices?.[0]?.delta?.content;
+        if (token) yield token;
       }
     }
   }
 
   async evaluate(req: EvaluateTurnRequest): Promise<TurnEval> {
     if (!this.apiKey) {
-      throw new Error('OPENAI_API_KEY is required when LLM_PROVIDER=openai');
+      throw new Error(`${this.name.toUpperCase()}_API_KEY is required when LLM_PROVIDER=${this.name}`);
     }
 
-    const res = await fetch('https://api.openai.com/v1/chat/completions', {
+    const res = await fetch(`${this.baseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${this.apiKey}`,
@@ -103,7 +106,7 @@ export class OpenAILLMProvider implements LLMProvider {
     });
 
     if (!res.ok) {
-      throw new Error(`OpenAI evaluate failed: HTTP ${res.status}`);
+      throw new Error(`${this.name} evaluate failed: HTTP ${res.status}`);
     }
 
     const json = (await res.json()) as {
@@ -111,7 +114,7 @@ export class OpenAILLMProvider implements LLMProvider {
     };
     const content = json.choices?.[0]?.message?.content;
     if (!content) {
-      throw new Error('OpenAI evaluate returned empty content');
+      throw new Error(`${this.name} evaluate returned empty content`);
     }
     return TurnEvalSchema.parse(JSON.parse(content));
   }
