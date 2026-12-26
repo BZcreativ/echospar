@@ -15,6 +15,21 @@ export function createLLMProvider(config: ServerConfig): LLMProvider {
     }
     return new OpenAILLMProvider(config.openaiApiKey, config.llmModel, config.evalModel);
   }
+  if (config.llmProvider === 'openrouter') {
+    if (!config.openrouterApiKey) {
+      console.warn('[LLM] OPENROUTER_API_KEY missing; falling back to MockLLMProvider');
+      return new MockLLMProvider();
+    }
+    // OpenRouter names models `vendor/model`; a bare name is one of our Gemini defaults
+    const slug = (model: string) => (model.includes('/') ? model : `google/${model}`);
+    return new OpenAILLMProvider(
+      config.openrouterApiKey,
+      slug(config.llmModel),
+      slug(config.evalModel),
+      'openrouter',
+      'https://openrouter.ai/api/v1',
+    );
+  }
   if (!config.geminiApiKey) {
     console.warn('[LLM] GEMINI_API_KEY missing; falling back to MockLLMProvider');
     return new MockLLMProvider();

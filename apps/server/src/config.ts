@@ -15,7 +15,7 @@ const DEFAULT_VOICES: Record<PersonaId, { en: string; fr: string }> = {
   investor: { en: 'en-US-Chirp3-HD-Fenrir', fr: 'fr-FR-Chirp3-HD-Fenrir' },
 };
 
-export type LlmProviderName = 'mock' | 'openai' | 'gemini';
+export type LlmProviderName = 'mock' | 'openai' | 'gemini' | 'openrouter';
 export type TacMode = 'relay-only' | 'memory';
 
 export interface ServerConfig {
@@ -49,6 +49,7 @@ export interface ServerConfig {
   llmProvider: LlmProviderName;
   openaiApiKey: string;
   geminiApiKey: string;
+  openrouterApiKey: string;
   llmModel: string;
   evalModel: string;
 }
@@ -82,7 +83,7 @@ export function loadServerConfig(): ServerConfig {
   const ttsProvider = process.env.TTS_PROVIDER === 'Amazon' ? 'Amazon' : 'Google';
   const rawLlm = (process.env.LLM_PROVIDER ?? 'mock').toLowerCase();
   const llmProvider: LlmProviderName =
-    rawLlm === 'openai' || rawLlm === 'gemini' ? rawLlm : 'mock';
+    rawLlm === 'openai' || rawLlm === 'gemini' || rawLlm === 'openrouter' ? rawLlm : 'mock';
 
   return {
     port: parsePositiveInt(process.env.PORT, 8000),
@@ -125,7 +126,8 @@ export function loadServerConfig(): ServerConfig {
     llmProvider,
     openaiApiKey: process.env.OPENAI_API_KEY ?? '',
     geminiApiKey: process.env.GEMINI_API_KEY ?? '',
-    llmModel: process.env.LLM_MODEL ?? (llmProvider === 'gemini' ? 'gemini-3.5-flash-lite' : 'gpt-4o-mini'),
-    evalModel: process.env.EVAL_MODEL ?? (llmProvider === 'gemini' ? 'gemini-3.5-flash-lite' : 'gpt-4o-mini'),
+    openrouterApiKey: process.env.OPENROUTER_API_KEY ?? '',
+    llmModel: process.env.LLM_MODEL ?? (llmProvider === 'openai' ? 'gpt-4o-mini' : 'gemini-3.5-flash-lite'),
+    evalModel: process.env.EVAL_MODEL ?? (llmProvider === 'openai' ? 'gpt-4o-mini' : 'gemini-3.5-flash-lite'),
   };
 }
