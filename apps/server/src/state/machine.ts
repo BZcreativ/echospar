@@ -14,6 +14,11 @@ export interface RouteDecision {
   topic: string;
 }
 
+/** `\b` sees no word edge next to an accent, so it never finds "éthique" or "sans pitié". */
+function mentions(text: string, words: string): boolean {
+  return new RegExp(`(?<!\\p{L})(${words})(?!\\p{L})`, 'u').test(text);
+}
+
 /**
  * 1-turn Switchboard router (EN + FR): infers persona and difficulty from a single caller
  * utterance so the 0:00–0:15 demo hook never devolves into a 3-turn IVR.
@@ -22,30 +27,33 @@ export function routeFromUtterance(utterance: string, defaultDifficulty: Difficu
   const lower = utterance.toLowerCase();
 
   let difficulty: Difficulty = defaultDifficulty;
-  if (/\b(practice|easy|warm.?up|gentle|slow|entraînement|entrainement|facile|doucement)\b/.test(lower)) {
+  if (mentions(lower, 'practice|easy|warm.?up|gentle|slow|entraînement|entrainement|facile|doucement')) {
     difficulty = 'practice';
-  } else if (/\b(ruthless|brutal|hardcore|no mercy|harsh|impitoyable|sans pitié|sans pitie)\b/.test(lower)) {
+  } else if (mentions(lower, 'ruthless|brutal|hardcore|no mercy|harsh|impitoyable|sans pitié|sans pitie')) {
     difficulty = 'ruthless';
-  } else if (/\b(pressure|tough|hard|strict|interrupt|pression|difficile|exigeant)\b/.test(lower)) {
+  } else if (mentions(lower, 'pressure|tough|hard|strict|interrupt|pression|difficile|exigeant')) {
     difficulty = 'pressure';
   }
 
   let persona: SparringPersonaId = 'investor';
   if (
-    /\b(curie|thesis|thèse|these|physics|physique|chemistry|chimie|science|stem|exam|examen|paper|research|recherche|biology|math|equation|algorithm|quantum|quantique)\b/.test(
+    mentions(
       lower,
+      'curie|thesis|thèse|physics|physique|chemistry|chimie|science|stem|exam|examen|paper|research|recherche|biology|biologie|mémoire|soutenance|dissertation|math|equation|algorithm|quantum|quantique',
     )
   ) {
     persona = 'curie';
   } else if (
-    /\b(socrates|socrate|philosophy|philosophie|ethics|éthique|ethique|debate|débat|debat|moral|truth|vérité|justice|policy|society|argument|free will|consciousness)\b/.test(
+    mentions(
       lower,
+      'socrates|socrate|philosophy|philosophie|ethics|éthique|ethique|debate|débat|debat|moral|truth|vérité|justice|policy|society|argument|free will|consciousness',
     )
   ) {
     persona = 'socrates';
   } else if (
-    /\b(investor|investisseur|pitch|startup|founder|fondateur|saas|revenue|revenus|moat|pricing|seed|fundrais|levée|levee|market|marché|b2b|customers?|clients?)\b/.test(
+    mentions(
       lower,
+      'investor|investisseur|pitch|startup|founder|fondateur|saas|revenue|revenus|moat|pricing|seed|fundraising|levée|levee|market|marché|b2b|customers?|clients?',
     )
   ) {
     persona = 'investor';
