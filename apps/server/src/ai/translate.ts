@@ -23,7 +23,11 @@ export async function translateToFrench(llm: LLMProvider, text: string, timeoutM
     }
     // Providers can end the stream quietly on abort, which would leave half a sentence
     signal.throwIfAborted();
-    const translated = reply.replace(/\s+/g, ' ').trim();
+    const translated = reply
+      .replace(/\s+/g, ' ')
+      // The model sometimes drops an elision's apostrophe: "l effort"
+      .replace(/(?<!\p{L})([cdjlmnst]|[Qq]u) (?=[aeiouyhàâéèêëîïôœ])/gu, "$1'")
+      .trim();
     if (!translated || translated.length > MAX_TRANSLATION_CHARS) {
       throw new Error(`unusable translation (${translated.length} characters)`);
     }
