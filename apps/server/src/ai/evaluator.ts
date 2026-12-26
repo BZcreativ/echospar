@@ -1,10 +1,5 @@
-import {
-  TurnEvalSchema,
-  clampTurnEval,
-  type EvaluateTurnRequest,
-  type LLMProvider,
-  type TurnEval,
-} from '@echospar/shared';
+import type { EvaluateTurnRequest, LLMProvider, TurnEval } from '@echospar/shared';
+import { carryCaseForward, readTurnEval } from './turnEval';
 
 export interface EvalOutcome {
   evalResult: TurnEval;
@@ -52,14 +47,14 @@ export class ShadowEvaluatorWorker {
   private async runWithRetry(sessionId: string, req: EvaluateTurnRequest): Promise<EvalOutcome> {
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        const raw = await this.provider.evaluate(req);
-        const parsed = TurnEvalSchema.safeParse(raw);
-        if (!parsed.success) {
-          throw new Error(`Invalid TurnEval schema: ${parsed.error.message}`);
-        }
-        const clamped = clampTurnEval(parsed.data);
-        this.lastGood.set(sessionId, clamped);
-        return { evalResult: clamped, degraded: false };
+        const latest = readTurnEval(await this.provider.evaluate(req));
+        const evalResult = {
+          ...carryCaseForward(latest, this.lastGood.get(sessionId)),
+          // The ruthless rules count turns, so do not trust the model's own numbering
+          turn_index: req.turnIndex,
+        };
+        this.lastGood.set(sessionId, evalResult);
+        return { evalResult, degraded: false };
       } catch (err) {
         if (attempt === 1) {
           console.warn(`[ShadowEvaluator:${sessionId}] degraded after retry:`, err);

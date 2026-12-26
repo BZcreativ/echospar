@@ -3,18 +3,18 @@ import type { EvaluateTurnRequest, LLMProvider, StreamTurnRequest, TurnEval } fr
 const MOCK_REPLIES_EN: Record<StreamTurnRequest['persona'], string[]> = {
   switchboard: ['Patching you straight through—stand by for cross-examination.'],
   curie: [
-    'You repeated the textbook phrase. Explain the physical mechanism to me as if I were twelve.',
+    'That sounds like a textbook phrase. Explain the physical mechanism to me as if I were twelve.',
     'That analogy breaks under pressure. What measurable result would actually falsify your hypothesis?',
-    'Better, though your evidence is still thin. Give me one concrete experimental number or case.',
+    'Your evidence still needs weight. Give me one concrete experimental number or case.',
   ],
   socrates: [
     'You assume everyone agrees on that definition. What makes you certain that premise is true?',
-    'That contradicts what you said a moment ago. Which claim are you willing to abandon?',
+    'Suppose I believed the opposite of what you just said. How would you show me I am wrong?',
     'An interesting assertion, yet you gave no reason. How would you prove it to a skeptic?',
   ],
   investor: [
     'Enough about the vision. What stops a well-funded incumbent from copying your distribution next quarter?',
-    'You still have not answered the unit economics question. What is your CAC relative to payback period?',
+    'Let us talk unit economics. What does it cost you to win one customer, and how fast do you earn it back?',
     'Give me real customer proof—how many paying users switched from a competitor in the last 30 days?',
   ],
 };
@@ -22,17 +22,19 @@ const MOCK_REPLIES_EN: Record<StreamTurnRequest['persona'], string[]> = {
 const MOCK_REPLIES_FR: Record<StreamTurnRequest['persona'], string[]> = {
   switchboard: ['Je vous passe la ligne — préparez votre défense.'],
   curie: [
-    'Vous avez répété la théorie. Expliquez-moi le mécanisme physique comme si j’avais douze ans.',
-    'Cette limite est enfin chiffrée. Quel résultat expérimental prouverait définitivement que votre hypothèse tient ?',
-    'Bien mieux — mais pouvez-vous reproduire ce résultat hors du laboratoire ?',
+    'Cela ressemble à une phrase de manuel. Expliquez-moi le mécanisme physique comme si j’avais douze ans.',
+    'Passons à la preuve. Quel résultat expérimental montrerait que votre hypothèse est fausse ?',
+    'Restons concrets. Donnez-moi un chiffre ou un cas précis qui soutient votre idée.',
   ],
   socrates: [
     'Vous supposez que cette définition est évidente. Qu’est-ce qui vous en rend certain ?',
-    'Cela contredit votre phrase précédente. Quelle hypothèse êtes-vous prêt à abandonner ?',
+    'Supposons que je croie exactement le contraire. Comment me montreriez-vous que j’ai tort ?',
+    'Vous affirmez beaucoup. Quelle raison donneriez-vous à quelqu’un qui doute ?',
   ],
   investor: [
     'Assez parlé de la vision. Qu’est-ce qui empêche un concurrent bien financé de vous copier dès le trimestre prochain ?',
-    'Vous évitez encore l’économie unitaire. Quel est votre coût d’acquisition client ?',
+    'Parlons chiffres. Combien vous coûte un nouveau client, et en combien de temps est-il rentable ?',
+    'Je veux des preuves. Combien de clients paient aujourd’hui, et combien sont restés le mois dernier ?',
   ],
 };
 
