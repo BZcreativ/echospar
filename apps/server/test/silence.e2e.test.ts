@@ -109,7 +109,7 @@ describe('silences around the edges of a call', () => {
     call.hangUp();
   });
 
-  it('prompts instead of leaving dead air when the language model fails', { timeout: 30_000 }, async () => {
+  it('speaks a backup line, then still watches for silence, when the language model fails', { timeout: 30_000 }, async () => {
     const offline = await LocalServer.start({
       SILENCE_TIMEOUT_SECONDS: '1',
       LLM_PROVIDER: 'openai',
@@ -119,7 +119,8 @@ describe('silences around the edges of a call', () => {
     });
     try {
       const call = await offline.call();
-      await call.sayAndHear('I want to defend my quantum thesis');
+      const [, opener] = await call.sayAndHear('I want to defend my quantum thesis', 2);
+      expect(opener).toContain('textbook phrase');
       expect(await staySilent(call)).toContain('Silence is not evidence');
       call.hangUp();
     } finally {

@@ -16,6 +16,7 @@
     "typecheck": "pnpm --filter @echospar/shared typecheck && pnpm --filter @echospar/server typecheck && pnpm --filter @echospar/web typecheck",
     "test": "pnpm --filter @echospar/shared test && pnpm --filter @echospar/server test",
     "sim": "pnpm --filter @echospar/server exec tsx ../../scripts/cli-sim.ts",
+    "calibrate": "pnpm --filter @echospar/server exec tsx ../../scripts/calibrate.ts",
     "spike:config": "pnpm --filter @echospar/server exec tsx ../../scripts/spike-cr-config.ts",
     "spike:sms": "pnpm --filter @echospar/server exec tsx ../../scripts/spike-sms.ts",
     "spike:webrtc": "pnpm --filter @echospar/server exec tsx ../../scripts/spike-webrtc-cr.ts"
