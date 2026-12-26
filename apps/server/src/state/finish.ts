@@ -21,6 +21,8 @@ export interface FinishDependencies {
   sendSms?: (to: string, body: string) => Promise<void>;
   /** Whether inbound texts reach the server, so the debrief may invite a reply. */
   canReplyBySms?: boolean;
+  /** Evaluator notes are in English (D-11); this translates the one quoted in a French debrief. */
+  translateToFrench?: (text: string) => Promise<string>;
   onCleanup?: (sessionId: string) => void;
   getExtras?: (sessionId: string) => { caseStrength: CaseStrengthPoint[]; transcriptTail: string };
 }
@@ -89,7 +91,11 @@ export async function finishSession(
   let smsStatus: FinishResult['smsStatus'] = 'none';
   if (state.smsConsent.granted && state.smsConsent.number && deps.sendSms) {
     try {
-      const body = formatSmsDebrief(summary, state.language, deps.canReplyBySms);
+      const texted =
+        state.language === 'fr' && deps.translateToFrench
+          ? { ...summary, weakest_objection: await deps.translateToFrench(weakestObjection) }
+          : summary;
+      const body = formatSmsDebrief(texted, state.language, deps.canReplyBySms);
       await deps.sendSms(state.smsConsent.number, body);
       smsStatus = 'sent';
     } catch (err) {

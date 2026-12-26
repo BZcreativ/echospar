@@ -13,6 +13,7 @@ import {
 } from '../packages/shared/src/index';
 import { loadServerConfig } from '../apps/server/src/config';
 import { createLLMProvider } from '../apps/server/src/ai/llm/index';
+import { translateToFrench } from '../apps/server/src/ai/translate';
 import { ShadowEvaluatorWorker } from '../apps/server/src/ai/evaluator';
 import { buildPersonaSystemPrompt } from '../apps/server/src/ai/prompts';
 import { countSpokenWords, findSpokenLineProblems } from '../apps/server/src/ai/spokenLine';
@@ -175,6 +176,7 @@ async function endCall({ state, from }: SimCall, smsOptIn: boolean): Promise<voi
   const result = await finishSession(state, 'verdict', {
     callerStore,
     sessionDocWriter: docWriter,
+    translateToFrench: llm.name === 'mock' ? undefined : (text) => translateToFrench(llm, text),
     sendSms: async (to, body) => {
       console.log(`\n[SMS DEBRIEF -> ${to}]\n${body}`);
     },
