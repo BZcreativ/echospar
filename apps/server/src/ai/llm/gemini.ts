@@ -1,5 +1,7 @@
-import { TurnEvalSchema, type EvaluateTurnRequest, type LLMProvider, type StreamTurnRequest, type TurnEval } from '@echospar/shared';
+import { type EvaluateTurnRequest, type LLMProvider, type StreamTurnRequest, type TurnEval } from '@echospar/shared';
 import { SHADOW_EVALUATOR_SYSTEM_PROMPT } from '../prompts';
+import { TURN_EVAL_JSON_SCHEMA, parseTurnEval } from '../turnEval';
+import { EVALUATE_TIMEOUT_MS } from './timeouts';
 
 export class GeminiLLMProvider implements LLMProvider {
   readonly name = 'gemini';
@@ -91,7 +93,7 @@ export class GeminiLLMProvider implements LLMProvider {
                   turn_index: req.turnIndex,
                   prior_weaknesses: req.priorWeaknesses,
                   latest_caller_turn: req.lastCallerTurn,
-                  recent_transcript: req.transcript.slice(-6),
+                  recent_transcript: req.transcript.slice(-12),
                 }),
               },
             ],
@@ -100,8 +102,10 @@ export class GeminiLLMProvider implements LLMProvider {
         generationConfig: {
           temperature: 0.1,
           responseMimeType: 'application/json',
+          responseJsonSchema: TURN_EVAL_JSON_SCHEMA,
         },
       }),
+      signal: AbortSignal.timeout(EVALUATE_TIMEOUT_MS),
     });
 
     if (!res.ok) {
@@ -115,6 +119,6 @@ export class GeminiLLMProvider implements LLMProvider {
     if (!content) {
       throw new Error('Gemini evaluate returned empty content');
     }
-    return TurnEvalSchema.parse(JSON.parse(content));
+    return parseTurnEval(content);
   }
 }

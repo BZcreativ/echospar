@@ -27,6 +27,7 @@ import {
 } from '@echospar/shared';
 import { loadServerConfig } from './config';
 import { createLLMProvider } from './ai/llm/index';
+import { withBackupLines } from './ai/llm/backup';
 import { ShadowEvaluatorWorker } from './ai/evaluator';
 import { composePromptWithMemory } from './ai/memory';
 import { translateToFrench } from './ai/translate';
@@ -89,6 +90,7 @@ interface PendingSetupInfo {
 
 const config = loadServerConfig();
 const llm = createLLMProvider(config);
+const streamReply = withBackupLines(llm);
 const evaluator = new ShadowEvaluatorWorker(llm);
 const limiter = new CallLimiter({
   maxConcurrentCalls: config.maxConcurrentCalls,
@@ -589,7 +591,7 @@ const handleMessage: Parameters<typeof tac.onMessageReady>[0] = async ({
     ctx.history.beginUserTurn(message);
     const openerText = await voiceChannel.sendStreamingResponse(
       conversationId,
-      llm.streamTurn({
+      streamReply({
         persona: ctx.state.persona,
         systemPrompt: openerPrompt,
         history: ctx.history.getHistory(),
@@ -741,7 +743,7 @@ const handleMessage: Parameters<typeof tac.onMessageReady>[0] = async ({
     const fullResponse = await voiceChannel.sendStreamingResponse(
       conversationId,
       onFirstToken(
-        llm.streamTurn({
+        streamReply({
           persona: ctx.state.persona,
           systemPrompt,
           history: ctx.history.getHistory(),
