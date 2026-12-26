@@ -29,6 +29,7 @@ import { loadServerConfig } from './config';
 import { createLLMProvider } from './ai/llm/index';
 import { ShadowEvaluatorWorker } from './ai/evaluator';
 import { composePromptWithMemory } from './ai/memory';
+import { translateToFrench } from './ai/translate';
 import { callerKeyFromTwilio } from './security/hash';
 import { resolveWebhookUrl, verifyTwilioWebhookSignature } from './security/signature';
 import { mintWsToken, verifyWsToken } from './security/wsToken';
@@ -254,6 +255,8 @@ const finishDeps = {
   sessionDocWriter,
   sendSms,
   canReplyBySms: Boolean(smsChannel),
+  // The mock only knows persona lines, so it would replace the note instead of translating it
+  translateToFrench: llm.name === 'mock' ? undefined : (text: string) => translateToFrench(llm, text),
   getExtras: (sessionId: string) => {
     const ctx = liveCalls.get(sessionId);
     return {
